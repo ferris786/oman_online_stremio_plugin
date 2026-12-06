@@ -211,12 +211,22 @@ app.get("/version.json", (req, res) => {
 const APK_GITHUB_RELEASE = process.env.APK_RELEASE_URL || null;
 app.get(["/apk", "/app.apk"], (req, res) => {
     if (APK_GITHUB_RELEASE) return res.redirect(302, APK_GITHUB_RELEASE);
-    if (!fs.existsSync(APK_PATH)) {
+
+    // The in-app updater sends ?abi=<its own>. Serve that slice when one
+    // is staged, otherwise the every-CPU build - a TV must never be given
+    // an APK it cannot install just because a smaller one existed.
+    let file = APK_PATH;
+    const abi = String(req.query.abi || "");
+    if (/^[a-z0-9_-]{3,20}$/i.test(abi)) {
+        const slice = APK_PATH.replace(/turkishtv\.apk$/, `turkishtv-${abi}.apk`);
+        if (fs.existsSync(slice)) file = slice;
+    }
+    if (!fs.existsSync(file)) {
         return res.status(404).send("APK not built - see android/README.md");
     }
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
     res.setHeader("Content-Disposition", 'attachment; filename="turkishtv.apk"');
-    res.sendFile(APK_PATH);
+    res.sendFile(file);
 });
 
 /**

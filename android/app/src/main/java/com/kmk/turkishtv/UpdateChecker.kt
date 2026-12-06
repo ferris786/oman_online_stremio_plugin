@@ -247,7 +247,14 @@ object UpdateChecker {
         // "wahabtv-update-1.apk" instead, which install() never looked at.
         clearLeftovers(activity)
 
-        val req = DownloadManager.Request(Uri.parse(Config.BASE_URL + "/apk"))
+        // Ask for this TV's own slice. The server falls back to the
+        // every-CPU build when no per-ABI one is staged, so this is safe
+        // whatever is on the other end - and it is the only way a TV can
+        // tell the server what it can run. Dropping an ABI blind is what
+        // made v7.4.0 refuse to install.
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""
+        val url = Config.BASE_URL + "/apk" + if (abi.isEmpty()) "" else "?abi=" + Uri.encode(abi)
+        val req = DownloadManager.Request(Uri.parse(url))
             .setTitle("Wahab TV update")
             .setDescription("Downloading the new version")
             .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, FILE_NAME)

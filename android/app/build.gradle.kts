@@ -10,18 +10,19 @@ android {
     defaultConfig {
         applicationId = "com.kmk.turkishtv"
         ndk {
-            // arm64 only. libVLC's two ABIs were 78MB uncompressed of a 55MB
-            // APK, and the 32-bit half is 37MB that neither TV can run -
-            // both are Android 14 (SHIELD and MiTV-AFMU0). Halving the
-            // download is the fix for updates that kept failing partway.
-            // A 32-bit TV would answer "App not installed"; /apk/universal
-            // still serves an every-CPU build for that case.
-            abiFilters += listOf("arm64-v8a")
+            // BOTH ABIs, and do not "optimise" this again without evidence.
+            // v7.4.0 shipped arm64 only, reasoning that both TVs run
+            // Android 14 so the 37MB armeabi-v7a half of libVLC was dead
+            // weight. One of them answered "this app isn't compatible with
+            // your TV": an Android 14 TV can still run a 32-bit userspace.
+            // The launch log now records Build.SUPPORTED_ABIS; read it
+            // before touching this line.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
         minSdk = 21
         targetSdk = 34
-        versionCode = 70
-        versionName = "7.4.0"
+        versionCode = 71
+        versionName = "7.5.0"
     }
 
     buildTypes {
