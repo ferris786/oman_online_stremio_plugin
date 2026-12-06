@@ -69,6 +69,19 @@ object Http {
         .maxStale(6, TimeUnit.HOURS)   // a stale row beats an empty one offline
         .build()
 
+    /**
+     * For searches, which must never answer from a stale copy.
+     *
+     * CACHEABLE tolerates six hours of staleness, which is right for a
+     * catalogue row and wrong for a search: when the search was fixed on
+     * the server, TVs went on serving the previous wrong results for
+     * hours from disk, so a query that had been tried while it was broken
+     * stayed broken long after it was not.
+     */
+    val FRESH: CacheControl = CacheControl.Builder()
+        .maxStale(0, TimeUnit.SECONDS)
+        .build()
+
     /** bytes served from cache versus fetched, for the diagnostics panel */
     fun cacheStats(): String {
         val c = base?.cache ?: return "no cache"

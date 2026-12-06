@@ -197,18 +197,20 @@ class EnSeriesActivity : Activity() {
     }
 
     private fun computeTarget() {
-        val last = WatchState.lastForSeries(this, seriesId)
-        val idx = if (last != null) episodes.indexOfFirst { it.id == last.videoId } else -1
-        target = when {
-            idx < 0 -> episodes.firstOrNull { !it.isUnaired }
-            last != null && !last.isFinished -> episodes[idx]
-            else -> episodes.drop(idx + 1).firstOrNull { !it.isUnaired } ?: episodes[idx]
-        }
+        // This used to compare `it.id` with `last.videoId`, but history
+        // stores the id with the PREFIX on it, so the match never once
+        // succeeded and every English series opened on episode one
+        // whatever the viewer had watched. Unaired episodes are dropped
+        // first so "next" can never land on one that does not exist yet.
+        val aired = episodes.filter { !it.isUnaired }
+        val l = CatchUp.landing(this, aired, { PREFIX + it.id }, { isFinished(it) })
+        target = aired.getOrNull(l.index)
+        val startedSomething = l.isResume || l.index > 0
         val t = target
         btnResume.text = when {
             t == null -> "▶  Play"
-            last != null && idx >= 0 && !last.isFinished -> "▶  Resume  ·  ${t.tag}"
-            idx >= 0 -> "▶  Next  ·  ${t.tag}"
+            l.isResume -> "▶  Resume  ·  ${t.tag}"
+            startedSomething -> "▶  Next  ·  ${t.tag}"
             else -> "▶  Play  ·  ${t.tag}"
         }
     }

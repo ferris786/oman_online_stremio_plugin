@@ -179,21 +179,19 @@ class EpisodesActivity : Activity() {
 
     /** where "Play" goes: resume the unfinished episode, else the one after the last finished, else episode 1 */
     private fun computeTarget() {
-        val last = WatchState.lastForSeries(this, seriesId)
-        val idx = if (last != null) episodes.indexOfFirst { it.id == last.videoId } else -1
-        target = when {
-            idx < 0 -> episodes.firstOrNull()
-            last != null && !last.isFinished -> episodes[idx]
-            else -> episodes.getOrNull(idx + 1) ?: episodes[idx]
-        }
-        targetIsResume = last != null && idx >= 0 && !last.isFinished
+        // isFinished() already folds in marks, history and saved positions,
+        // so the landing resolver sees everything this screen knows
+        val l = CatchUp.landing(this, episodes, { it.id }, { isFinished(it) })
+        target = episodes.getOrNull(l.index)
+        targetIsResume = l.isResume
+        val startedSomething = l.isResume || l.index > 0
         val t = target
         // kept short: the button is single-line now, and the minutes-left
         // detail already shows on the episode card itself
         btnResume.text = when {
             t == null -> "▶  Play"
             targetIsResume -> "▶  Resume  ·  Ep ${t.absNumber}"
-            idx >= 0 -> "▶  Next  ·  Ep ${t.absNumber}"
+            startedSomething -> "▶  Next  ·  Ep ${t.absNumber}"
             else -> "▶  Play  ·  Ep ${t.absNumber}"
         }
     }

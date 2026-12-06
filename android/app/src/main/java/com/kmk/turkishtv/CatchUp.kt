@@ -64,6 +64,50 @@ object CatchUp {
             .filter { WatchState.getPosition(activity, it.id) <= Config.RESUME_THRESHOLD_MS }
     }
 
+    // ------------------------------------------------------------------
+    // Where a series should open
+    // ------------------------------------------------------------------
+
+    /** @param index -1 when there is nothing to open on at all */
+    data class Landing(val index: Int, val isResume: Boolean)
+
+    /**
+     * Which episode the series page should land on.
+     *
+     * This used to be "find the series in the watch history, and if it is
+     * not there, open episode one". History is capped at twelve entries,
+     * so watching a dozen other things quietly evicted a series and the
+     * page forgot a viewer who was four seasons in - while the per-episode
+     * positions that prove otherwise were still sitting on disk, uncapped.
+     * Marking earlier episodes as watched did not count either.
+     *
+     * So the evidence is read in order of how strong it is: something
+     * genuinely part-watched beats the episode after the last finished
+     * one, which beats starting at the beginning. [done] is the screen's
+     * own idea of finished, so marks and positions both count.
+     */
+    fun <T> landing(ctx: android.content.Context, items: List<T>,
+                    idOf: (T) -> String, done: (T) -> Boolean): Landing {
+        if (items.isEmpty()) return Landing(-1, false)
+        val history = WatchState.history(ctx).associateBy { it.videoId }
+
+        // 1. part-watched and not finished - the most recently touched
+        val partWatched = items.withIndex().filter { (_, e) ->
+            if (done(e)) return@filter false
+            val id = idOf(e)
+            val h = history[id]
+            (h != null && !h.isFinished && h.positionMs > Config.RESUME_THRESHOLD_MS) ||
+                WatchState.getPosition(ctx, id) > Config.RESUME_THRESHOLD_MS
+        }.maxByOrNull { (_, e) -> history[idOf(e)]?.ts ?: 0L }
+        if (partWatched != null) return Landing(partWatched.index, true)
+
+        // 2. the one after the last episode there is any evidence of finishing
+        val lastDone = items.indexOfLast { done(it) }
+        if (lastDone >= 0) return Landing(minOf(lastDone + 1, items.size - 1), false)
+
+        return Landing(0, false)
+    }
+
     private fun before(a: Ep, b: Ep): Boolean =
         a.season < b.season || (a.season == b.season && a.episode < b.episode)
 

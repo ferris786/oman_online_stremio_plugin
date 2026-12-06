@@ -54,10 +54,15 @@ object Api {
         get() = Http.withTimeouts(
             Config.HTTP_TIMEOUT_MS / 1000, Config.HTTP_TIMEOUT_MS / 1000)
 
-    private fun get(path: String): String {
+    private fun get(path: String): String = get(path, Http.CACHEABLE)
+
+    /** a search, which must not be answered from a stale cached copy */
+    private fun getFresh(path: String): String = get(path, Http.FRESH)
+
+    private fun get(path: String, cache: okhttp3.CacheControl): String {
         val request = okhttp3.Request.Builder()
             .url(Config.BASE_URL + path)
-            .cacheControl(Http.CACHEABLE)
+            .cacheControl(cache)
             .build()
         val resp = http.newCall(request).execute()
         resp.use {
@@ -93,7 +98,7 @@ object Api {
     fun catalog(): List<Series> = parseSeriesList(get("/catalog/series/osmanonline_catalog.json"))
 
     fun searchSeries(query: String): List<Series> =
-        parseSeriesList(get("/catalog/series/osmanonline_catalog/search=" + encode(query) + ".json"))
+        parseSeriesList(getFresh("/catalog/series/osmanonline_catalog/search=" + encode(query) + ".json"))
 
     private fun parseEpisode(v: JSONObject) = Episode(
         v.getString("id"), v.optString("title", ""), v.optInt("season", 1), v.optInt("episode", 1),
@@ -165,7 +170,7 @@ object Api {
         return parseMovies(get(path))
     }
 
-    fun enSeriesSearch(query: String): List<EnMovie> = parseMovies(get("/en/search/series/" + encode(query)))
+    fun enSeriesSearch(query: String): List<EnMovie> = parseMovies(getFresh("/en/search/series/" + encode(query)))
 
     fun enSeriesMeta(imdbId: String): EnSeriesMeta {
         val m = JSONObject(get("/en/meta/series/" + encode(imdbId))).getJSONObject("meta")
@@ -246,7 +251,7 @@ object Api {
         return parseMovies(get(path))
     }
 
-    fun enSearch(query: String): List<EnMovie> = parseMovies(get("/en/search/movie/" + encode(query)))
+    fun enSearch(query: String): List<EnMovie> = parseMovies(getFresh("/en/search/movie/" + encode(query)))
 
     /** "Just added": releases that became watchable in the last day or two */
     fun enLatestAdded(): List<EnMovie> = parseMovies(get("/en/catalog/movie/latest"))
@@ -283,7 +288,7 @@ object Api {
     }
 
     fun suggestMovies(query: String): List<Suggestion> =
-        parseSuggestions(get("/en/suggest/movie/" + encode(query)))
+        parseSuggestions(getFresh("/en/suggest/movie/" + encode(query)))
 
     /** a picked suggestion -> its IMDb id (and Cinemeta meta when it has one) */
     fun resolveSuggestion(tmdbId: Int): String? {
@@ -292,7 +297,7 @@ object Api {
     }
 
     fun searchPeople(query: String): List<Person> {
-        val arr = JSONObject(get("/en/person/" + encode(query))).optJSONArray("people") ?: return emptyList()
+        val arr = JSONObject(getFresh("/en/person/" + encode(query))).optJSONArray("people") ?: return emptyList()
         val out = ArrayList<Person>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)

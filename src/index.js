@@ -411,7 +411,7 @@ app.get("/en/catalog/series/:catalog/genre/:genre/:skip", enSeriesCatalogHandler
 app.get("/en/search/series/:query", async (req, res) => {
     try {
         const out = await en.enSearch(req.params.query, "series");
-        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.setHeader("Cache-Control", "public, max-age=300");
         res.json(out);
     } catch (e) {
         res.status(502).json({ error: e.message });
@@ -735,7 +735,7 @@ app.get("/en/subtitles/movie/:imdbId", async (req, res) => {
 app.get("/en/search/movie/:query", async (req, res) => {
     try {
         const out = await en.enSearch(req.params.query);
-        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.setHeader("Cache-Control", "public, max-age=300");
         res.json(out);
     } catch (e) {
         res.status(502).json({ error: e.message });

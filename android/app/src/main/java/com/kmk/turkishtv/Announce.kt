@@ -24,7 +24,7 @@ object Announce {
      * Bump this when there is something new to say, and update the text
      * below. An id that has already been seen never shows again.
      */
-    private const val CURRENT = "v74"
+    private const val CURRENT = "v75"
 
     fun pending(activity: Activity): Boolean =
         Profiles.devicePrefs(activity).getString(KEY, "") != CURRENT
@@ -40,19 +40,16 @@ object Announce {
         markSeen(activity)   // seen once, whatever they choose
 
         AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Three new things")
+            .setTitle("Where you left off")
             .setMessage(
-                "Cast — every film and series now has a Cast button. Real " +
-                "photos, who they played, and picking anyone shows the rest " +
-                "of their films.\n\n" +
-                "Search actually searches — it was quietly ignoring what you " +
-                "typed and answering with the same popular shows every time. " +
-                "Try a title it could never find before.\n\n" +
-                "Starting partway in — jump into season four and the app now " +
-                "offers to mark the earlier episodes as watched, so it stops " +
-                "sending you back to episode one.\n\n" +
-                "The app is also half the size, so updates should stop " +
-                "failing partway through.")
+                "A series now opens on the season and episode you are " +
+                "actually up to. It was falling back to season one as soon " +
+                "as the series dropped out of the recent list, and English " +
+                "series did it every single time.\n\n" +
+                "Search no longer answers from an old copy. A title you " +
+                "looked for earlier and could not find — try it again.\n\n" +
+                "Cast, and marking earlier episodes as watched, are both " +
+                "still here from the last update.")
             .setPositiveButton("Have a look", null)
             .setNeutralButton("Open Settings") { _, _ ->
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))
