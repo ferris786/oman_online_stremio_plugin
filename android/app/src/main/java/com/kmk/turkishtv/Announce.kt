@@ -24,7 +24,7 @@ object Announce {
      * Bump this when there is something new to say, and update the text
      * below. An id that has already been seen never shows again.
      */
-    private const val CURRENT = "v71"
+    private const val CURRENT = "v72"
 
     fun pending(activity: Activity): Boolean =
         Profiles.devicePrefs(activity).getString(KEY, "") != CURRENT
@@ -40,17 +40,14 @@ object Announce {
         markSeen(activity)   // seen once, whatever they choose
 
         AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Five new things")
+            .setTitle("Two things fixed")
             .setMessage(
-                "Tonight — the first row now suggests what to watch, with a " +
-                "reason for each pick.\n\n" +
-                "All episodes — on a series page, see every episode at once " +
-                "instead of scrolling a strip. Kurulus Osman has 194.\n\n" +
-                "Colour — the home screen now takes its tint from whatever " +
-                "artwork is showing.\n\n" +
-                "Pages open rather than cut, and Wahab TV can be your TV's " +
-                "screensaver: pick it in your TV's own Settings, under " +
-                "Display, Screensaver.")
+                "Trailers — a trailer that would not play used to leave a " +
+                "black screen with nothing on it. It now says why, and " +
+                "offers the YouTube app instead.\n\n" +
+                "Films on the VLC player — when a source died, the player " +
+                "sat on it rather than moving to the next one. It now moves " +
+                "on by itself, and keeps your place when it does.")
             .setPositiveButton("Have a look", null)
             .setNeutralButton("Open Settings") { _, _ ->
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))

@@ -522,9 +522,53 @@ app.get("/trailer/:ytId", (req, res) => {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Trailer</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
-iframe{border:0;width:100%;height:100%;display:block}</style></head>
-<body><iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3"
-  allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe></body></html>`);
+#p{width:100%;height:100%;display:block;border:0}</style></head>
+<body><div id="p"></div>
+<script>
+// Report what the player is actually doing back to the Android host.
+//
+// The TV app used to decide with a blind timer: show an escape hatch a few
+// seconds in, whether or not the trailer was playing. A timer cannot tell
+// "playing" from "the owner disabled embedding on this video", and those
+// two need opposite responses. The IFrame API knows, so it says.
+//
+// Guarded throughout: the same page opens in an ordinary browser, where
+// WahabTrailer does not exist, and must still just play the trailer.
+function say(what, detail) {
+  try {
+    if (window.WahabTrailer && window.WahabTrailer.state) {
+      window.WahabTrailer.state(String(what), String(detail == null ? "" : detail));
+    }
+  } catch (e) {}
+}
+var player, started = false;
+function onYouTubeIframeAPIReady() {
+  say("api");
+  try {
+    player = new YT.Player("p", {
+      videoId: ${JSON.stringify(id)},
+      host: "https://www.youtube-nocookie.com",
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, fs: 1, iv_load_policy: 3 },
+      events: {
+        onReady: function (e) { say("ready"); try { e.target.playVideo(); } catch (x) {} },
+        // 2 bad id, 5 html5 player failed, 100 gone, 101/150 embedding refused
+        onError: function (e) { say("error", e && e.data); },
+        onStateChange: function (e) {
+          var d = e && e.data;
+          if (d === 1) { if (!started) { started = true; say("playing"); } }
+          else if (d === 0) say("ended");
+        }
+      }
+    });
+  } catch (x) { say("js", "player ctor: " + x); }
+}
+// the API script itself never arriving is its own failure, and a silent one
+setTimeout(function () { if (!window.YT || !window.YT.Player) say("noapi"); }, 9000);
+setTimeout(function () { if (!started) say("stalled"); }, 14000);
+window.onerror = function (m) { say("js", m); };
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body></html>`);
 });
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,10 @@ class VlcPlayerActivity : Activity() {
     private var streamIndex = 0
     private var videoId = ""
     private var started = false
+    /** VLC has said Playing for the current source - retries depend on it */
+    private var playbackStarted = false
+    /** where the current run of automatic source-hopping began */
+    private var firstTried = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,18 +65,26 @@ class VlcPlayerActivity : Activity() {
         }
         streams = list
         streamIndex = intent.getIntExtra("startIndex", 0).coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        firstTried = streamIndex
+        Diag.log("vlc", "opening", mapOf("videoId" to videoId, "sources" to streams.size))
 
         libVlc = LibVLC(this, arrayListOf("--no-drop-late-frames", "--no-skip-frames"))
         mp = MediaPlayer(libVlc)
         mp.attachViews(videoLayout, null, false, false)
+        // These are libVLC's own constants. This used to test `event.type ==
+        // 516`, which is not an event at all - EncounteredError is 266 - so the
+        // branch never ran once and a dead source sat on a black screen
+        // forever instead of moving to the next one. Never hard-code the
+        // numbers; EndReached is 265 and EncounteredError 266 in 3.5.1.
+        //
+        // The callback arrives on a libVLC thread, and calling mp.stop() from
+        // one deadlocks, so every branch hops to the main thread first.
         mp.setEventListener(object : MediaPlayer.EventListener {
             override fun onEvent(event: MediaPlayer.Event) {
-                // MediaPlayer.EncounteredError == 516 in libVLC 3.x
-                if (event.type == 516) {
-                    runOnUiThread {
-                        Toast.makeText(this@VlcPlayerActivity, "Playback error - switching source", Toast.LENGTH_SHORT).show()
-                        nextSource()
-                    }
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> runOnUiThread { onPlaying() }
+                    MediaPlayer.Event.EncounteredError -> runOnUiThread { onVlcError() }
+                    MediaPlayer.Event.EndReached -> runOnUiThread { onEndReached() }
                 }
             }
         })
@@ -91,7 +103,7 @@ class VlcPlayerActivity : Activity() {
         when {
             s.url.startsWith("http") -> startMedia(s.url, resume)
             s.hash.isNotEmpty() -> resolveThenPlay(s, resume)
-            else -> nextSource()
+            else -> tryNextSource("Source has no playable link")
         }
     }
 
@@ -123,8 +135,10 @@ class VlcPlayerActivity : Activity() {
                     streams = streams.toMutableList().also { it[streamIndex] = s.copy(url = result) }
                     startMedia(result, resume)
                 } else {
+                    Diag.error("vlc", "resolve failed", mapOf(
+                        "source" to s.name, "reply" to result))
                     Toast.makeText(this, result, Toast.LENGTH_LONG).show()
-                    nextSource()
+                    tryNextSource("Could not resolve ${s.name}")
                 }
             }
         }.start()
@@ -144,9 +158,89 @@ class VlcPlayerActivity : Activity() {
         return "Download timed out"
     }
 
-    private fun nextSource() {
+    private fun currentSourceName(): String = streams.getOrNull(streamIndex)?.name ?: "-"
+
+    /** VLC has decoded something, so this source is good. */
+    private fun onPlaying() {
+        if (playbackStarted) return
+        playbackStarted = true
+        Diag.log("vlc", "playing", mapOf(
+            "source" to currentSourceName(),
+            "host" to Diag.host(streams.getOrNull(streamIndex)?.url)))
+    }
+
+    private fun onVlcError() {
+        Diag.error("vlc", "encountered error", mapOf(
+            "source" to currentSourceName(),
+            "host" to Diag.host(streams.getOrNull(streamIndex)?.url),
+            "started" to playbackStarted,
+            "posS" to mp.getTime() / 1000,
+            "durS" to mp.getLength() / 1000) + Diag.memory())
+        Diag.flushSoon()
+        // once a film is running, silently jumping to another source loses the
+        // viewer's place for what is usually a blip; say so and stay put
+        if (playbackStarted) Toast.makeText(this, "Playback error", Toast.LENGTH_LONG).show()
+        else tryNextSource("Source failed")
+    }
+
+    /**
+     * VLC reports EndReached for a film that finished AND for a source that
+     * died, exactly as ExoPlayer does with STATE_ENDED. Treating the second
+     * as a finish is what drops the viewer on the home screen halfway
+     * through, so the position decides which one happened.
+     */
+    private fun onEndReached() {
+        val dur = mp.getLength()
+        val pos = mp.getTime()
+        if (dur > 0 && pos < dur * 92 / 100) {
+            Diag.error("vlc", "ENDED EARLY", mapOf(
+                "posS" to pos / 1000, "durS" to dur / 1000,
+                "pct" to pos * 100 / dur,
+                "source" to currentSourceName(),
+                "host" to Diag.host(streams.getOrNull(streamIndex)?.url)) + Diag.memory())
+            Diag.flushSoon()
+            WatchState.savePosition(this, videoId, pos)
+            tryNextSource("Source stopped at ${pos / 1000}s")
+            return
+        }
+        Diag.log("vlc", "finished", mapOf("posS" to pos / 1000, "durS" to dur / 1000))
+        if (dur > 0) WatchState.updateHistoryPosition(this, videoId, dur, dur)
+        WatchState.clearPosition(this, videoId)
+        finish()
+    }
+
+    /**
+     * Move to the next source after a failure. Stops after one full lap:
+     * cycling the list forever puts up a toast per source and never tells
+     * the viewer that nothing here is going to play.
+     */
+    private fun tryNextSource(reason: String) {
+        if (streams.isEmpty()) { finish(); return }
+        val next = (streamIndex + 1) % streams.size
+        if (streams.size == 1 || next == firstTried) {
+            Diag.error("vlc", "all sources failed", mapOf(
+                "count" to streams.size, "reason" to reason))
+            Diag.flushSoon()
+            Toast.makeText(this, "$reason - nothing else to try", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        Toast.makeText(this, "$reason - trying ${streams[next].name}", Toast.LENGTH_SHORT).show()
+        // carry the viewer's place across a source that died mid-film, but
+        // start from the top when nothing had played at all
+        val carry = playbackStarted
+        playbackStarted = false
+        streamIndex = next
+        mp.stop()
+        playCurrent(resume = carry)
+    }
+
+    /** A source the viewer picked. Their choice restarts the failure lap. */
+    private fun switchTo(index: Int) {
         if (streams.isEmpty()) return
-        streamIndex = (streamIndex + 1) % streams.size
+        streamIndex = ((index % streams.size) + streams.size) % streams.size
+        firstTried = streamIndex
+        playbackStarted = false
         mp.stop()
         playCurrent(resume = false)
     }
@@ -171,11 +265,7 @@ class VlcPlayerActivity : Activity() {
             .setTitle("Sources (${streams.size})")
             .setItems(names) { d, which ->
                 d.dismiss()
-                if (which != streamIndex) {
-                    streamIndex = which
-                    mp.stop()
-                    playCurrent(resume = false)
-                }
+                if (which != streamIndex) switchTo(which)
             }
             .setNegativeButton("Close", null)
             .show()
@@ -192,11 +282,8 @@ class VlcPlayerActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
                 mp.setTime((mp.getTime() - 10_000).coerceAtLeast(0), true); return true
             }
-            KeyEvent.KEYCODE_CHANNEL_UP -> { nextSource(); return true }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                streamIndex = (streamIndex - 1 + streams.size) % streams.size
-                mp.stop(); playCurrent(resume = false); return true
-            }
+            KeyEvent.KEYCODE_CHANNEL_UP -> { switchTo(streamIndex + 1); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> { switchTo(streamIndex - 1); return true }
             KeyEvent.KEYCODE_MENU -> { showSourceBrowser(); return true }
         }
         return super.onKeyDown(keyCode, event)
