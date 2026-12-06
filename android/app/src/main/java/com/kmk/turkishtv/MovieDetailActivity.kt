@@ -80,6 +80,9 @@ class MovieDetailActivity : Activity() {
                 status.text = ""
             }
         }
+        findViewById<TextView>(R.id.mCastBtn).setOnClickListener {
+            CastActivity.open(this, imdbId, movie?.name ?: "Cast", "movie")
+        }
         findViewById<TextView>(R.id.mTrailer).setOnClickListener {
             trailerId?.let { Extras.playTrailer(this, it, movie?.name ?: "") }
         }

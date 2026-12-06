@@ -400,6 +400,54 @@ function searchPeople(query) {
     });
 }
 
+/**
+ * The billed cast for a title: photo, character, and the TMDB person id.
+ *
+ * Cinemeta's meta already carries a `cast` array, which is why the app
+ * showed one - but it is four bare names with no photos and no ids, so
+ * the only thing that could be done with it was print it as a line of
+ * grey text that nobody noticed. TMDB's credits give the character each
+ * actor played, a portrait, and the id that the "films with this actor"
+ * screen needs to already exist.
+ */
+function castForImdb(imdbId, type = "movie") {
+    return memo(personCache, `cast:${type}:${imdbId}`, PERSON_TTL, async () => {
+        const found = await get(`/find/${imdbId}`, { external_source: "imdb_id" });
+        const hit = type === "series"
+            ? (found.tv_results || [])[0]
+            : (found.movie_results || [])[0];
+        if (!hit) return [];
+        return castFromTmdb(hit.id, type);
+    });
+}
+
+/**
+ * The same thing for a title we already hold a TMDB id for. The Turkish
+ * series are keyed by slug and mapped straight to TMDB ids in TMDB_IDS,
+ * so they never have an IMDb id to look up - and they are most of what
+ * this app is actually for.
+ */
+function castForSlug(slug, names) {
+    return memo(personCache, `castslug:${slug}`, PERSON_TTL, async () => {
+        const tmdbId = await resolveId(slug, names);
+        if (!tmdbId) return [];
+        return castFromTmdb(tmdbId, "series");
+    });
+}
+
+async function castFromTmdb(tmdbId, type) {
+    const d = await get(`/${type === "series" ? "tv" : "movie"}/${tmdbId}/credits`);
+    return (d.cast || [])
+        .filter(p => p.profile_path)
+        .slice(0, 20)
+        .map(p => ({
+            personId: p.id,
+            name: p.name,
+            character: p.character || null,
+            photo: img(p.profile_path, "w342")
+        }));
+}
+
 /** an actor's films, best known first */
 function personMovies(personId) {
     return memo(personCache, `pm:${personId}`, PERSON_TTL, async () => {
@@ -487,7 +535,7 @@ function trailerForImdb(imdbId) {
 
 module.exports = {
     resolveId, show, episodes, enrichAll, absToSeasonEp, TMDB_IDS,
-    suggestMovies, imdbIdOf, searchPeople, personMovies,
+    suggestMovies, imdbIdOf, searchPeople, personMovies, castForImdb, castForSlug,
     reviewsForImdb, trailerForImdb, pickTrailer, discover, recommendationsForImdb,
     collectionFilms, collectionOfImdb
 };

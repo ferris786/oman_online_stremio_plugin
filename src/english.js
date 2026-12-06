@@ -146,11 +146,28 @@ async function enLatestAdded() {
     return value;
 }
 
+/**
+ * Cinemeta search.
+ *
+ * The catalog id is NOT optional, and leaving it out does not fail - it
+ * quietly ruins the results. `/catalog/series/search=edgar.json` makes
+ * Cinemeta read "search=edgar" as the name of a catalog, find no such
+ * catalog, and answer with a default popular list. That is why every
+ * query returned the same handful of shows (Community, Supernatural)
+ * whether or not anything matched, and why a real title like
+ * "Edgar & Ellen" could not be found at all.
+ *
+ * The id belongs in its own path segment, with the search as the extra:
+ * `/catalog/series/top/search=edgar%20and%20ellen.json`.
+ */
 async function enSearch(query, type = "movie") {
-    const key = `search:${type}:${query.toLowerCase()}`;
+    const q = String(query || "").trim();
+    if (!q) return { metas: [] };
+    const key = `search:${type}:${q.toLowerCase()}`;
     const cached = catalogCache.get(key);
     if (cached) return cached;
-    const data = await fetchJson(`${V3_BASE}/catalog/${type}/search=${encodeURIComponent(query)}.json`);
+    const data = await fetchJson(
+        `${V3_BASE}/catalog/${type}/top/search=${encodeURIComponent(q)}.json`);
     const value = { metas: (data && data.metas) || [] };
     catalogCache.set(key, value);
     return value;

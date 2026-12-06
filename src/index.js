@@ -643,6 +643,33 @@ app.get("/en/person/:personId/movies", async (req, res) => {
     }
 });
 
+// The cast of a Turkish series, which is keyed by slug, not an IMDb id.
+app.get("/cast/series/:slug", async (req, res) => {
+    try {
+        const slug = String(req.params.slug || "").replace(/^osmanonline:/, "");
+        if (!/^[a-z0-9-]{2,80}$/i.test(slug)) return res.status(400).json({ error: "bad id" });
+        const series = (await getSeries()).find(s => s.id === slug || s.id === "osmanonline:" + slug);
+        const cast = await tmdb.castForSlug(slug, series ? [series.name] : []);
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.json({ cast });
+    } catch (e) {
+        res.status(502).json({ error: e.message });
+    }
+});
+
+// The cast of a title, with portraits. Cinemeta gives names only.
+app.get("/en/cast/:type/:imdbId", async (req, res) => {
+    try {
+        if (!/^tt\d+$/.test(req.params.imdbId)) return res.status(400).json({ error: "bad id" });
+        const type = req.params.type === "series" ? "series" : "movie";
+        const cast = await tmdb.castForImdb(req.params.imdbId, type);
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.json({ cast });
+    } catch (e) {
+        res.status(502).json({ error: e.message });
+    }
+});
+
 // IMDb publishes no review API, so these are TMDB's user reviews. The
 // IMDb rating itself still comes from the Cinemeta meta.
 app.get("/en/reviews/movie/:imdbId", async (req, res) => {

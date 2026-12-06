@@ -264,6 +264,11 @@ object Api {
         val knownFor: List<String>
     )
 
+    /** a billed actor, with the character and the id their films need */
+    data class CastMember(
+        val personId: Int, val name: String, val character: String?, val photo: String?
+    )
+
     data class Subtitle(val id: String, val lang: String, val label: String, val url: String)
 
     private fun parseSuggestions(body: String): List<Suggestion> {
@@ -299,6 +304,23 @@ object Api {
 
     fun personMovies(personId: Int): List<Suggestion> =
         parseSuggestions(get("/en/person/$personId/movies"))
+
+    /**
+     * @param type "movie", "series" (both IMDb-keyed), or "turkish" for the
+     *             slug-keyed catalogue, which has no IMDb id to look up
+     */
+    fun cast(id: String, type: String): List<CastMember> {
+        val path = if (type == "turkish") "/cast/series/" + encode(id)
+                   else "/en/cast/$type/$id"
+        val arr = JSONObject(get(path)).optJSONArray("cast") ?: return emptyList()
+        val out = ArrayList<CastMember>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(CastMember(o.optInt("personId"), o.optString("name"),
+                o.str("character"), o.str("photo")))
+        }
+        return out
+    }
 
     // ---------- The Reel: curated discovery lists ----------
 

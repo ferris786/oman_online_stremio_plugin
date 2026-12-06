@@ -44,6 +44,36 @@ object WatchState {
         prefs(ctx).edit().remove("pos_$videoId").apply()
     }
 
+    // ---- episodes the viewer says they already saw ----
+    //
+    // History is capped at HISTORY_MAX, so "I watched the first three
+    // seasons somewhere else" cannot be recorded as history without
+    // evicting everything the viewer is actually part-way through. A flat
+    // set of ids costs nothing and holds any number of them.
+
+    private const val WATCHED = "watched_ids"
+
+    /** read once and held by the caller; a grid asks about 194 episodes */
+    fun watchedIds(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(WATCHED, emptySet()) ?: emptySet()
+
+    fun markWatched(ctx: Context, videoIds: Collection<String>) {
+        if (videoIds.isEmpty()) return
+        val p = prefs(ctx)
+        // the set from getStringSet must not be mutated in place
+        val set = HashSet(p.getStringSet(WATCHED, emptySet()) ?: emptySet())
+        set.addAll(videoIds)
+        p.edit().putStringSet(WATCHED, set).apply()
+    }
+
+    fun unmarkWatched(ctx: Context, videoIds: Collection<String>) {
+        if (videoIds.isEmpty()) return
+        val p = prefs(ctx)
+        val set = HashSet(p.getStringSet(WATCHED, emptySet()) ?: emptySet())
+        if (!set.removeAll(videoIds.toSet())) return
+        p.edit().putStringSet(WATCHED, set).apply()
+    }
+
     // ---- watch history (Continue Watching row) ----
 
     fun history(ctx: Context): List<HistoryEntry> {

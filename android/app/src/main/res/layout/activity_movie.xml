@@ -224,6 +224,25 @@
                 android:textColor="@color/btn_primary_text"
                 android:textSize="14sp"
                 android:textStyle="bold" />
+
+            <!-- Row one measured ~400dp inside the 660dp column, so this
+                 fits here. It must not go on row two, which already runs
+                 to ~430dp before the conditional Send button appears. -->
+            <TextView
+                android:id="@+id/mCastBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/btn_primary"
+                android:focusable="true"
+                android:clickable="true"
+                android:paddingStart="16dp" android:paddingEnd="16dp"
+                android:paddingTop="9dp" android:paddingBottom="9dp"
+                android:singleLine="true"
+                android:text="☺  Cast"
+                android:textColor="@color/btn_primary_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout

@@ -43,6 +43,8 @@ class EpisodesActivity : Activity() {
     private var target: Api.Episode? = null
     private var targetIsResume = false
     private var historyByVideo: Map<String, WatchState.HistoryEntry> = emptyMap()
+    /** episodes the viewer told us they had already seen elsewhere */
+    private var markedWatched: Set<String> = emptySet()
 
     /** held LEFT/RIGHT paced by RowNav, and stopped at the end of the strip */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
@@ -137,6 +139,7 @@ class EpisodesActivity : Activity() {
 
     private fun refreshHistory() {
         historyByVideo = WatchState.history(this).associateBy { it.videoId }
+        markedWatched = WatchState.watchedIds(this)
     }
 
     private fun render(m: Api.SeriesMeta) {
@@ -158,6 +161,14 @@ class EpisodesActivity : Activity() {
             findViewById<TextView>(R.id.btnTrailer).apply {
                 visibility = View.VISIBLE
                 setOnClickListener { Extras.playTrailer(this@EpisodesActivity, yt, seriesName) }
+            }
+        }
+
+        // the Turkish catalogue is keyed by slug, not an IMDb id
+        findViewById<TextView>(R.id.btnCast).apply {
+            visibility = View.VISIBLE
+            setOnClickListener {
+                CastActivity.open(this@EpisodesActivity, seriesId, seriesName, "turkish")
             }
         }
 
@@ -229,6 +240,7 @@ class EpisodesActivity : Activity() {
     }
 
     private fun isFinished(e: Api.Episode): Boolean {
+        if (e.id in markedWatched) return true
         historyByVideo[e.id]?.let { if (it.durationMs > 0) return it.isFinished }
         val pos = WatchState.getPosition(this, e.id)
         return e.runtimeMin > 0 && pos >= e.runtimeMin * 60_000L * 93 / 100
@@ -242,6 +254,15 @@ class EpisodesActivity : Activity() {
     }
 
     private fun play(e: Api.Episode) {
+        CatchUp.maybeAsk(this, seriesId,
+            episodes.map { CatchUp.Ep(it.id, it.season, it.episode) },
+            CatchUp.Ep(e.id, e.season, e.episode)) {
+            markedWatched = WatchState.watchedIds(this)
+            reallyPlay(e)
+        }
+    }
+
+    private fun reallyPlay(e: Api.Episode) {
         WatchState.upsertHistory(this, WatchState.HistoryEntry(
             seriesId, seriesName, seriesPoster, e.id, e.title, e.season, e.episode,
             WatchState.getPosition(this, e.id), 0, System.currentTimeMillis(),

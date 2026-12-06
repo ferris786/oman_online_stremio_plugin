@@ -55,6 +55,8 @@ class EnSeriesActivity : Activity() {
     private var currentSeason = 1
     private var target: Api.EnEpisode? = null
     private var historyByVideo: Map<String, WatchState.HistoryEntry> = emptyMap()
+    /** episodes the viewer told us they had already seen elsewhere */
+    private var markedWatched: Set<String> = emptySet()
     private var busy = false
     private var pendingAutoplay: String? = null
 
@@ -148,6 +150,7 @@ class EnSeriesActivity : Activity() {
 
     private fun refreshHistory() {
         historyByVideo = WatchState.history(this).associateBy { it.videoId }
+        markedWatched = WatchState.watchedIds(this)
     }
 
     private fun render(m: Api.EnSeriesMeta) {
@@ -173,6 +176,13 @@ class EnSeriesActivity : Activity() {
             findViewById<TextView>(R.id.btnTrailer).apply {
                 visibility = View.VISIBLE
                 setOnClickListener { Extras.playTrailer(this@EnSeriesActivity, yt, seriesName) }
+            }
+        }
+
+        findViewById<TextView>(R.id.btnCast).apply {
+            visibility = View.VISIBLE
+            setOnClickListener {
+                CastActivity.open(this@EnSeriesActivity, imdbId, seriesName, "series")
             }
         }
 
@@ -244,7 +254,8 @@ class EnSeriesActivity : Activity() {
     }
 
     private fun isFinished(e: Api.EnEpisode): Boolean =
-        historyByVideo[PREFIX + e.id]?.let { it.durationMs > 0 && it.isFinished } ?: false
+        (PREFIX + e.id) in markedWatched ||
+            (historyByVideo[PREFIX + e.id]?.let { it.durationMs > 0 && it.isFinished } ?: false)
 
     private fun progressOf(e: Api.EnEpisode): Int =
         historyByVideo[PREFIX + e.id]?.let { if (it.durationMs > 0) it.progressPct else 0 } ?: 0
@@ -257,6 +268,15 @@ class EnSeriesActivity : Activity() {
      */
     private fun play(e: Api.EnEpisode) {
         if (busy) return
+        CatchUp.maybeAsk(this, seriesId,
+            episodes.map { CatchUp.Ep(PREFIX + it.id, it.season, it.episode) },
+            CatchUp.Ep(PREFIX + e.id, e.season, e.episode)) {
+            markedWatched = WatchState.watchedIds(this)
+            reallyPlay(e)
+        }
+    }
+
+    private fun reallyPlay(e: Api.EnEpisode) {
         val key = Torbox.apiKey(this)
         if (key == null) {
             AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog)

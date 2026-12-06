@@ -186,6 +186,25 @@
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
+
+            <!-- shown once the cast has actually loaded, like Trailer -->
+            <TextView
+                android:id="@+id/btnCast"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/btn_primary"
+                android:focusable="true"
+                android:clickable="true"
+                android:paddingStart="16dp" android:paddingEnd="16dp"
+                android:paddingTop="9dp" android:paddingBottom="9dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="☺  Cast"
+                android:textColor="@color/btn_primary_text"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 

@@ -41,6 +41,10 @@ class EpisodeGridActivity : Activity() {
     private var seriesName = ""
     private var rows: List<Row> = emptyList()
     private var history: Map<String, WatchState.HistoryEntry> = emptyMap()
+    /** episodes the viewer told us they had already seen elsewhere */
+    private var markedWatched: Set<String> = emptySet()
+    /** the flat episode list, kept for the catch-up prompt */
+    private var allEpisodes: List<Api.Episode> = emptyList()
 
     /** the grid holds both season labels and episodes */
     private sealed class Row {
@@ -81,6 +85,7 @@ class EpisodeGridActivity : Activity() {
         Thread {
             val meta = try { Api.seriesMeta(seriesId) } catch (e: Exception) { null }
             val hist = WatchState.history(this).associateBy { it.videoId }
+            val marked = WatchState.watchedIds(this)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (meta == null || meta.videos.isEmpty()) {
@@ -88,12 +93,14 @@ class EpisodeGridActivity : Activity() {
                     return@runOnUiThread
                 }
                 history = hist
+                markedWatched = marked
                 build(meta.videos)
             }
         }.start()
     }
 
     private fun build(videos: List<Api.Episode>) {
+        allEpisodes = videos
         val out = ArrayList<Row>()
         for ((season, eps) in videos.groupBy { it.season }.toSortedMap()) {
             out.add(Row.Season(season, eps.size))
@@ -107,8 +114,12 @@ class EpisodeGridActivity : Activity() {
             "hold ◀ ▶ to move quickly"
 
         // open where the viewer actually is, not at episode one
-        val resumeAt = videos.indexOfFirst { history[it.id]?.let { h -> !h.isFinished } == true }
-        val firstUnwatched = videos.indexOfFirst { history[it.id] == null }
+        val resumeAt = videos.indexOfFirst {
+            it.id !in markedWatched && history[it.id]?.let { h -> !h.isFinished } == true
+        }
+        val firstUnwatched = videos.indexOfFirst {
+            it.id !in markedWatched && history[it.id] == null
+        }
         val land = when {
             resumeAt >= 0 -> videos[resumeAt]
             firstUnwatched > 0 -> videos[firstUnwatched]
@@ -168,6 +179,12 @@ class EpisodeGridActivity : Activity() {
         if (RowNav.handle(this, event)) true else super.dispatchKeyEvent(event)
 
     private fun play(e: Api.Episode) {
+        CatchUp.maybeAsk(this, seriesId,
+            allEpisodes.map { CatchUp.Ep(it.id, it.season, it.episode) },
+            CatchUp.Ep(e.id, e.season, e.episode)) { reallyPlay(e) }
+    }
+
+    private fun reallyPlay(e: Api.Episode) {
         startActivity(Intent(this, PlayerActivity::class.java).apply {
             putExtras(intent)
             putExtra("videoId", e.id)
@@ -210,11 +227,12 @@ class EpisodeGridActivity : Activity() {
                     val e = row.e
                     h.num.text = e.absNumber.toString()
                     val seen = history[e.id]
+                    val done = e.id in markedWatched || seen?.isFinished == true
                     // a finished episode gets a tick; a part-watched one
                     // keeps its progress, which is the thing worth seeing
                     // at a glance across two hundred of them
-                    h.tick.visibility = if (seen?.isFinished == true) View.VISIBLE else View.GONE
-                    val pct = if (seen != null && !seen.isFinished) seen.progressPct else 0
+                    h.tick.visibility = if (done) View.VISIBLE else View.GONE
+                    val pct = if (!done && seen != null) seen.progressPct else 0
                     h.progress.progress = pct
                     h.progress.visibility = if (pct > 0) View.VISIBLE else View.GONE
                     h.itemView.alpha = if (e.isUnaired) 0.45f else 1f

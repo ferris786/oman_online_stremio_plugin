@@ -118,6 +118,11 @@
         </service>
 
         <activity
+            android:name=".CastActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+
+        <activity
             android:name=".EpisodeGridActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
