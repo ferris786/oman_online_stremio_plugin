@@ -24,7 +24,7 @@ object Announce {
      * Bump this when there is something new to say, and update the text
      * below. An id that has already been seen never shows again.
      */
-    private const val CURRENT = "v73"
+    private const val CURRENT = "v74"
 
     fun pending(activity: Activity): Boolean =
         Profiles.devicePrefs(activity).getString(KEY, "") != CURRENT
@@ -50,7 +50,9 @@ object Announce {
                 "Try a title it could never find before.\n\n" +
                 "Starting partway in — jump into season four and the app now " +
                 "offers to mark the earlier episodes as watched, so it stops " +
-                "sending you back to episode one.")
+                "sending you back to episode one.\n\n" +
+                "The app is also half the size, so updates should stop " +
+                "failing partway through.")
             .setPositiveButton("Have a look", null)
             .setNeutralButton("Open Settings") { _, _ ->
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))

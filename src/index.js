@@ -219,6 +219,22 @@ app.get(["/apk", "/app.apk"], (req, res) => {
     res.sendFile(APK_PATH);
 });
 
+/**
+ * The every-CPU build, kept as a way out.
+ *
+ * The normal download is arm64 only, which halves it: both TVs are
+ * Android 14 and the 32-bit half of libVLC was 37MB of a 55MB file that
+ * neither of them can run. If some other TV ever answers "App not
+ * installed", it is 32-bit, and this is the build for it.
+ */
+app.get(["/apk/universal", "/apk-universal"], (req, res) => {
+    const p = APK_PATH.replace(/turkishtv\.apk$/, "turkishtv-universal.apk");
+    if (!fs.existsSync(p)) return res.status(404).send("no universal build staged");
+    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    res.setHeader("Content-Disposition", 'attachment; filename="turkishtv-universal.apk"');
+    res.sendFile(p);
+});
+
 // ---------------------------------------------------------------------------
 // Phone pairing: TV shows a short code + QR; the user opens /pair/<code> on
 // their phone, pastes their TorBox API key there (real keyboard), and the TV

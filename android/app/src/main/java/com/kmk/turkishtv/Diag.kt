@@ -97,6 +97,10 @@ object Diag {
         log("app", "launched", mapOf(
             "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "android" to "${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})",
+            // which CPU this TV really is. The APK ships arm64 only now,
+            // and the decision to drop the 32-bit half of libVLC - 37MB of
+            // a 55MB download - was made without ever having this recorded.
+            "abis" to Build.SUPPORTED_ABIS.joinToString(","),
             "heapMax" to "${Runtime.getRuntime().maxMemory() / 1048576}MB"
         ))
         io.scheduleWithFixedDelay({ runCatching { flush() } }, 6, FLUSH_EVERY_MS / 1000, TimeUnit.SECONDS)
