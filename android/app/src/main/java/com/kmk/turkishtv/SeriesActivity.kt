@@ -1,5 +1,7 @@
 package com.kmk.turkishtv
 
+import android.widget.FrameLayout
+import android.view.Gravity
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -757,6 +759,7 @@ class SeriesActivity : Activity() {
     override fun onStop() {
         super.onStop()
         runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+        rowsContainer.removeCallbacks(shelfTick)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -768,6 +771,9 @@ class SeriesActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // a share should turn up on its own while Home is just sitting there
+        rowsContainer.removeCallbacks(shelfTick)
+        rowsContainer.postDelayed(shelfTick, SHELF_REFRESH_MS)
         // Came back from the picker as somebody else: the rows on screen are
         // the previous viewer's, so paint the chip and rebuild from scratch.
         val now = Profiles.activeId(this)
@@ -1075,130 +1081,325 @@ class SeriesActivity : Activity() {
         }.start()
     }
 
+    // ------------------------------------------------------------------
+    // The shared shelf
+    // ------------------------------------------------------------------
+
+    private var sharedAdapter: SharedAdapter? = null
+    /** what the row last showed, so a quiet refresh that changed nothing does nothing */
+    private var sharedSignature = ""
+
+    /** how often Home re-checks the shelf while it is on screen */
+    private val SHELF_REFRESH_MS = 120_000L
+
+    private val shelfTick = object : Runnable {
+        override fun run() {
+            if (!isFinishing && section == Section.HOME) fillSharedRow()
+            rowsContainer.postDelayed(this, SHELF_REFRESH_MS)
+        }
+    }
+
     /**
      * The shared shelf. Unlike the household rows this needs no pairing,
      * so it is fetched whatever the household state is.
+     *
+     * Re-read on the way back to Home and every couple of minutes while
+     * Home is on screen, so a share simply turns up. A refresh that changed
+     * nothing touches nothing, and one that did updates the row in place
+     * with stable ids - so the remote is never yanked off the tile it was on.
      */
     private fun fillSharedRow() {
         val row = sharedRow ?: return
         Thread {
-            val items = runCatching { Shared.list(this) }.getOrDefault(emptyList())
+            val items = runCatching { Shared.list(this) }.getOrNull() ?: return@Thread
             runOnUiThread {
                 if (isFinishing || sharedRow !== row) return@runOnUiThread
-                sharedItems = items
+                announceShelf(items)
+                val sig = items.joinToString("|") { e ->
+                    e.shareId + ":" + e.at + ":" + e.counts + ":" + e.byIcon + ":" + e.note +
+                        e.verdicts.joinToString(",") { v -> v.by + v.verdict + v.icon }
+                }
+                val attached = sharedAdapter?.takeIf { row.list.adapter === it }
+                if (sig == sharedSignature && attached != null) return@runOnUiThread
+                sharedSignature = sig
                 row.header.text =
                     if (items.isEmpty()) "Shared with everyone"
                     else "Shared with everyone   ·   ${items.size}   ·   hold OK to rate"
-                row.list.adapter = SharedAdapter(items)
+                if (attached != null) attached.update(items)
+                else SharedAdapter(items).also { sharedAdapter = it; row.list.adapter = it }
                 row.view.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
             }
         }.start()
     }
 
-    private var sharedItems: List<Shared.Item> = emptyList()
-
-    /**
-     * What everyone thought, in a few characters: the leading verdict and
-     * how many agreed. A poster in a row has no space for an argument.
-     */
+    /** "2 of 3", or "1 each" for a tie - a poster has no room for an argument */
     private fun tallyOf(e: Shared.Item): String {
-        if (e.votes == 0) return "no verdicts yet"
-        val top = e.counts.maxByOrNull { it.value } ?: return ""
-        val label = Shared.labelOf(top.key)
-        return if (e.counts.size == 1) "$label  ·  ${top.value}"
-               else "$label  ·  ${top.value} of ${e.votes}"
+        if (e.votes == 0) return ""
+        val ranked = e.counts.values.sortedDescending()
+        return if (ranked.size > 1 && ranked[0] == ranked[1]) "${ranked[0]} each"
+               else "${ranked[0]} of ${e.votes}"
     }
+
+    private fun isMine(e: Shared.Item): Boolean =
+        e.canRemove && e.by.equals(Profiles.activeName(this), ignoreCase = true)
+
+    // ---- NEW: per profile, so Wahab having looked does not clear it for Zeenat ----
+
+    private fun seenShares(): Set<String> =
+        Profiles.userPrefs(this).getStringSet("shelf_seen", emptySet()) ?: emptySet()
+
+    private fun markShareSeen(shareId: String) {
+        val s = HashSet(seenShares())
+        if (s.add(shareId)) Profiles.userPrefs(this).edit().putStringSet("shelf_seen", s).apply()
+    }
+
+    // ---- what happened while you were away ----
 
     /**
-     * Leave or change a verdict. Held OK rather than a press, because a
-     * press on a poster has always opened the thing and should keep doing
-     * so - the same long-press idiom the lists use.
+     * Someone shared a title, or rated one this person shared: said once,
+     * in a banner sliding in at the top, and then remembered as told.
+     *
+     * Measured in the SERVER's time, from the newest share or verdict this
+     * profile has been told about, so a TV with a wrong clock neither
+     * repeats old news nor misses new. The very first look says nothing:
+     * everything already on the shelf is old news by then.
      */
-    private fun rateShared(e: Shared.Item) {
-        val options = Shared.options()
-        val labels = options.map { o ->
-            val n = e.counts[o.id] ?: 0
-            val mine = if (e.mine == o.id) "   ✓" else ""
-            if (n > 0) "${o.label}   ·   $n$mine" else "${o.label}$mine"
-        }.toMutableList()
-        if (e.mine != null) labels.add("Take my verdict back")
-        if (e.canRemove) labels.add("Take it off the shelf")
+    private fun announceShelf(items: List<Shared.Item>) {
+        val prefs = Profiles.userPrefs(this)
+        val me = Profiles.activeName(this)
+        val newest = items.flatMap { e -> listOf(e.at) + e.verdicts.map { it.at } }.maxOrNull() ?: return
+        val last = prefs.getLong("shelf_told_at", -1L)
+        if (newest > last) prefs.edit().putLong("shelf_told_at", newest).apply()
+        if (last < 0) return
 
-        val said = if (e.verdicts.isEmpty()) "Nobody has said anything yet."
-                   else e.verdicts.joinToString("\n") { v ->
-                       "${v.by}: ${Shared.labelOf(v.verdict)}" }
-
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("${e.name}  ·  shared by ${e.by}")
-            .setMessage(said)
-            .setItems(labels.toTypedArray()) { _, which ->
-                when {
-                    which < options.size -> sendVerdict(e, options[which].id)
-                    labels[which].startsWith("Take my verdict") -> sendVerdict(e, "")
-                    else -> removeShared(e)
-                }
+        val news = ArrayList<Banner>()
+        for (e in items) {
+            if (e.at > last && !e.by.equals(me, ignoreCase = true)) {
+                news.add(Banner(e.sharer, "${e.by} shared ${e.name}",
+                    if (e.note.isNotBlank()) "“${e.note}”" else "on the shared shelf"))
             }
-            .setNegativeButton("Close", null)
-            .show()
+            if (isMine(e)) for (v in e.verdicts) {
+                if (v.at <= last || v.by.equals(me, ignoreCase = true)) continue
+                val o = Shared.option(v.verdict) ?: continue
+                news.add(Banner(v.face, "${v.by} rated your share  ${o.label}  ${o.emoji}", e.name))
+            }
+        }
+        news.take(3).forEach { banner(it) }
+        if (news.size > 3) {
+            banner(Banner(news[3].face, "…and ${news.size - 3} more", "on the shared shelf"))
+        }
     }
 
-    private fun sendVerdict(e: Shared.Item, verdict: String) {
-        Thread {
-            val err = Shared.react(this, e.shareId, verdict)
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                else if (verdict.isNotEmpty()) {
-                    Toast.makeText(this,
-                        "You said \"${Shared.labelOf(verdict)}\" - ${e.by} will see that",
-                        Toast.LENGTH_SHORT).show()
-                }
-                fillSharedRow()
-            }
-        }.start()
+    private class Banner(val face: Profiles.Profile, val title: String, val sub: String)
+
+    private val bannerQueue = ArrayDeque<Banner>()
+    private var bannerShowing = false
+
+    private fun banner(b: Banner) {
+        bannerQueue.addLast(b)
+        if (!bannerShowing) nextBanner()
     }
 
-    private fun removeShared(e: Shared.Item) {
-        Thread {
-            val err = Shared.remove(this, e.shareId)
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                fillSharedRow()
+    /** one at a time, sliding in from the right and out again */
+    private fun nextBanner() {
+        val b = bannerQueue.removeFirstOrNull() ?: run { bannerShowing = false; return }
+        if (isFinishing) { bannerQueue.clear(); bannerShowing = false; return }
+        bannerShowing = true
+        val root = findViewById<FrameLayout>(android.R.id.content)
+        val pad = Ui.dp(this, 10)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, pad - 2, Ui.dp(this@SeriesActivity, 16), pad - 2)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dp(this@SeriesActivity, 12).toFloat()
+                setColor(0xF20E0E12.toInt())
+                setStroke(Ui.dp(this@SeriesActivity, 1), resources.getColor(R.color.accent))
             }
-        }.start()
+            elevation = Ui.dp(this@SeriesActivity, 12).toFloat()
+        }
+        val f = Face.make(this, 34, ring = true)
+        Face.paint(f, b.face)
+        box.addView(f, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)))
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@SeriesActivity, 10), 0, 0, 0)
+            addView(TextView(this@SeriesActivity).apply {
+                text = b.title; textSize = 13f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = Ui.dp(this@SeriesActivity, 320)
+                setTextColor(resources.getColor(R.color.title_cream))
+                paint.isFakeBoldText = true
+            })
+            addView(TextView(this@SeriesActivity).apply {
+                text = b.sub; textSize = 11f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = Ui.dp(this@SeriesActivity, 320)
+                setTextColor(resources.getColor(R.color.text_dim))
+            })
+        })
+        root.addView(box, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(this@SeriesActivity, 22); rightMargin = Ui.dp(this@SeriesActivity, 32)
+        })
+        val off = Ui.dp(this, 420).toFloat()
+        box.translationX = off
+        box.alpha = 0f
+        box.animate().translationX(0f).alpha(1f).setDuration(320)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        box.postDelayed({
+            box.animate().translationX(off).alpha(0f).setDuration(260).withEndAction {
+                root.removeView(box)
+                nextBanner()
+            }.start()
+        }, 4800)
     }
 
-    private inner class SharedAdapter(private val items: List<Shared.Item>) :
+    // ---- the billboard: the sharer's comment in a speech bubble ----
+
+    /**
+     * Landing on a shared title puts the sharer's face and comment on the
+     * billboard, with everyone's verdicts on the line above. It replaces
+     * the synopsis rather than adding to it: the billboard is measured to
+     * fit a 513dp screen and has no spare height to give.
+     */
+    private fun showShareBubble(e: Shared.Item) {
+        val box = findViewById<LinearLayout>(R.id.bbShare) ?: return
+        val slot = findViewById<FrameLayout>(R.id.bbShareFace)
+        if (slot.childCount == 0) slot.addView(Face.make(this, 34, ring = true))
+        Face.paint(slot.getChildAt(0) as FrameLayout, e.sharer)
+
+        val label = "${e.by.uppercase()} SHARED THIS"
+        val text = android.text.SpannableStringBuilder(label)
+        text.setSpan(android.text.style.ForegroundColorSpan(0xFF8A6A1C.toInt()), 0, label.length, 0)
+        text.setSpan(android.text.style.RelativeSizeSpan(0.78f), 0, label.length, 0)
+        text.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, label.length, 0)
+        if (e.note.isNotBlank()) text.append("\n").append(e.note)
+        findViewById<TextView>(R.id.bbShareNote).text = text
+
+        box.visibility = View.VISIBLE
+        bbSynopsis.visibility = View.GONE
+
+        bbChip.text = "SHARED BY ${e.by.uppercase()}"
+        bbChip.setBackgroundResource(R.drawable.chip_gold)
+        bbChip.setTextColor(resources.getColor(R.color.accent_dark))
+        bbChip.visibility = View.VISIBLE
+
+        if (e.verdicts.isNotEmpty()) {
+            val said = e.verdicts.take(4).joinToString("   ") { v ->
+                "${Shared.option(v.verdict)?.emoji ?: ""} ${v.by}" }
+            bbMeta.text = listOf(bbMeta.text.toString(), said).filter { it.isNotBlank() }
+                .joinToString("   ·   ")
+            bbMeta.visibility = View.VISIBLE
+        }
+    }
+
+    /** every other billboard subject puts the synopsis back */
+    private fun hideShareBubble() {
+        findViewById<View>(R.id.bbShare)?.visibility = View.GONE
+        bbSynopsis.visibility = View.VISIBLE
+    }
+
+    private inner class SharedAdapter(start: List<Shared.Item>) :
         RecyclerView.Adapter<SharedAdapter.VH>() {
+
+        private var items: List<Shared.Item> = start
+        private var seen: Set<String> = seenShares()
+
+        init { setHasStableIds(true) }
+
+        fun update(next: List<Shared.Item>) {
+            items = next
+            seen = seenShares()
+            notifyDataSetChanged()
+        }
+
+        override fun getItemId(position: Int): Long = items[position].shareId.hashCode().toLong()
+
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
             val poster: ImageView = v.findViewById(R.id.poster)
-            val chip: TextView = v.findViewById(R.id.chip)
-            val name: TextView = v.findViewById(R.id.name)
+            val ribbon: TextView = v.findViewById(R.id.ribbon)
+            val faces: LinearLayout = v.findViewById(R.id.faces)
+            val tally: TextView = v.findViewById(R.id.tally)
+            val face: FrameLayout = Face.make(v.context, 30, ring = true).also {
+                v.findViewById<FrameLayout>(R.id.sharerSlot).addView(it)
+            }
+            val stamp: TextView = Stamp.make(v.context, big = false).also {
+                v.findViewById<FrameLayout>(R.id.stampSlot).addView(it, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER))
+            }
         }
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
-            VH(layoutInflater.inflate(R.layout.item_poster, parent, false))
+            VH(layoutInflater.inflate(R.layout.item_shared, parent, false))
+
         override fun getItemCount() = items.size
+
         override fun onBindViewHolder(holder: VH, position: Int) {
             val e = items[position]
             Ui.loadImage(holder.poster, e.poster, 4f, R.drawable.placeholder_poster)
-            holder.chip.text = e.by.take(10).uppercase()
-            holder.chip.setBackgroundResource(R.drawable.chip_gold)
-            holder.chip.setTextColor(resources.getColor(R.color.accent_dark))
-            holder.chip.visibility = View.VISIBLE
-            holder.name.visibility = View.VISIBLE
-            holder.name.text = tallyOf(e)
+            Face.paint(holder.face, e.sharer)
+
+            val lead = Shared.lead(e)
+            if (lead == null) holder.stamp.visibility = View.GONE
+            else { Stamp.apply(holder.stamp, lead); holder.stamp.visibility = View.VISIBLE }
+
+            holder.ribbon.visibility =
+                if (!isMine(e) && e.shareId !in seen) View.VISIBLE else View.GONE
+
+            // the faces of whoever rated it, each wearing their verdict
+            holder.faces.removeAllViews()
+            for ((i, v) in e.verdicts.take(4).withIndex()) {
+                val cell = FrameLayout(this@SeriesActivity)
+                val f = Face.make(this@SeriesActivity, 18)
+                Face.paint(f, v.face)
+                cell.addView(f)
+                cell.addView(TextView(this@SeriesActivity).apply {
+                    text = Shared.option(v.verdict)?.emoji ?: ""
+                    textSize = 8.5f
+                    includeFontPadding = false
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
+                holder.faces.addView(cell, LinearLayout.LayoutParams(Ui.dp(this@SeriesActivity, 23),
+                    Ui.dp(this@SeriesActivity, 22)).apply {
+                    if (i > 0) marginStart = -Ui.dp(this@SeriesActivity, 6)
+                })
+            }
+            if (e.votes == 0) {
+                holder.tally.text = "Be the first to rate"
+                holder.tally.setTextColor(resources.getColor(R.color.accent))
+                holder.tally.setTypeface(null, android.graphics.Typeface.ITALIC)
+            } else {
+                holder.tally.text = tallyOf(e) + (if (e.verdicts.size > 4) "  +${e.verdicts.size - 4}" else "")
+                holder.tally.setTextColor(resources.getColor(R.color.text_dim))
+                holder.tally.setTypeface(null, android.graphics.Typeface.NORMAL)
+            }
+
             val asMovie = Api.EnMovie(id = e.id, name = e.name, poster = e.poster,
                 year = e.year, background = e.background)
             holder.itemView.setOnFocusChangeListener { v, f ->
+                // grow from the poster's centre, as every other row's posters do,
+                // not from the middle of poster-plus-faces
+                v.pivotX = Ui.dp(this@SeriesActivity, 59).toFloat()
+                v.pivotY = Ui.dp(this@SeriesActivity, 88).toFloat()
                 val sc = if (f) 1.08f else 1f
                 v.animate().scaleX(sc).scaleY(sc).setDuration(140).start()
                 v.translationZ = if (f) 14f else 0f
-                if (f) when (e.kind) {
+                if (!f) return@setOnFocusChangeListener
+                when (e.kind) {
                     "movie" -> show(Spot.M(asMovie))
                     "enseries" -> show(Spot.E(asMovie))
                     else -> show(Spot.S(seriesById[e.id]
                         ?: Api.Series(e.id, e.name, e.poster, null, e.background)))
+                }
+                showShareBubble(e)
+                if (holder.ribbon.visibility == View.VISIBLE) {
+                    markShareSeen(e.shareId)
+                    holder.ribbon.animate().alpha(0f).setDuration(400).withEndAction {
+                        holder.ribbon.visibility = View.GONE; holder.ribbon.alpha = 1f
+                    }.start()
                 }
             }
             holder.itemView.setOnClickListener {
@@ -1208,7 +1409,9 @@ class SeriesActivity : Activity() {
                     else -> seriesById[e.id]?.let { openSeries(it) }
                 }
             }
-            holder.itemView.setOnLongClickListener { rateShared(e); true }
+            holder.itemView.setOnLongClickListener {
+                RateActivity.open(this@SeriesActivity, e); true
+            }
         }
     }
 
@@ -1341,6 +1544,7 @@ class SeriesActivity : Activity() {
 
     private fun show(s: Spot) {
         spot = s
+        hideShareBubble()
         var chip: String? = null
         var chipNew = true
         var logo: String? = null

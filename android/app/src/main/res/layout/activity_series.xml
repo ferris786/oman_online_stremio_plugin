@@ -91,6 +91,39 @@
             android:shadowColor="#cc000000"
             android:shadowRadius="8" />
 
+        <!-- A shared title: the sharer's face and comment, in place of the
+             synopsis. About 12dp taller than two lines of synopsis, which
+             is all the billboard can spare on a 513dp screen. -->
+        <LinearLayout
+            android:id="@+id/bbShare"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:id="@+id/bbShareFace"
+                android:layout_width="34dp"
+                android:layout_height="34dp" />
+
+            <TextView
+                android:id="@+id/bbShareNote"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="9dp"
+                android:maxWidth="400dp"
+                android:background="@drawable/share_bubble"
+                android:paddingStart="11dp" android:paddingEnd="13dp"
+                android:paddingTop="5dp" android:paddingBottom="6dp"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:textColor="#1a1408"
+                android:textSize="12.5sp"
+                android:lineSpacingExtra="1dp" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

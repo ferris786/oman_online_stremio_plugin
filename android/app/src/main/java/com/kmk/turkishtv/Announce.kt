@@ -24,7 +24,7 @@ object Announce {
      * Bump this when there is something new to say, and update the text
      * below. An id that has already been seen never shows again.
      */
-    private const val CURRENT = "v76"
+    private const val CURRENT = "v77"
 
     fun pending(activity: Activity): Boolean =
         Profiles.devicePrefs(activity).getString(KEY, "") != CURRENT
@@ -40,20 +40,19 @@ object Announce {
         markSeen(activity)   // seen once, whatever they choose
 
         AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Shared, and a lot more to watch")
+            .setTitle("The shared shelf, properly")
             .setMessage(
-                "Shared with everyone — put a film or series on the shared " +
-                "shelf from the Save menu and everyone sees it, with your " +
-                "name on it. Hold OK on anything there to say what you " +
-                "thought: Top movie, Lekker, Ag it's OK, or Kak movie. " +
-                "Whoever shared it sees who said what.\n\n" +
-                "Movies is different every time — a new handful of themed " +
-                "rows on every visit, out of seventy-odd, and they now run " +
-                "on for hundreds of films instead of stopping at twenty. " +
-                "Look for the lost ones: Nobody Saw This One, Buried in the " +
-                "Eighties, Worth the Subtitles.\n\n" +
-                "Trailers take the remote — ◀ ▶ skip ten seconds, OK " +
-                "pauses, ▼ starts it again.")
+                "Every shared film now wears its verdict, stamped right on " +
+                "the poster: 🔥 Kak Tops, 👌 Lekker, 😐 Mid or 💩 Kak. You " +
+                "can see who shared it, everyone who rated it, and a red NEW " +
+                "on anything you haven't looked at yet.\n\n" +
+                "Hold OK on a shared film to rate it, and watch the stamp " +
+                "land. When you share something, pick a comment to go with " +
+                "it - it shows in a speech bubble on the big picture.\n\n" +
+                "You'll get a pop-up when someone shares something new, or " +
+                "rates something you shared. And the Action, Comedy and " +
+                "other rows on Movies and TV now keep going instead of " +
+                "stopping early.")
             .setPositiveButton("Have a look", null)
             .setNeutralButton("Open Settings") { _, _ ->
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))

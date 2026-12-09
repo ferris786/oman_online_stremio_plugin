@@ -28,10 +28,26 @@ const MAX_VERDICT_NOTE = 120;
  * `id` is what the app sends; `label` is what everyone reads.
  */
 const VERDICTS = [
-    { id: "kaktops", label: "Kak Tops", emoji: "🔥", rank: 2 },
-    { id: "lekker",  label: "Lekker",   emoji: "👌", rank: 1 },
-    { id: "mid",     label: "Mid",      emoji: "😐", rank: 0 },
-    { id: "kak",     label: "Kak",      emoji: "💩", rank: -1 }
+    // colour is the stamp's ink. Two of these start with "KAK", so at a
+    // glance from the sofa it is colour, not the word, that tells them apart
+    { id: "kaktops", label: "Kak Tops", emoji: "🔥", colour: "#f2c14e", hint: "the best",         rank: 2 },
+    { id: "lekker",  label: "Lekker",   emoji: "👌", colour: "#6fd27a", hint: "good, enjoyed it", rank: 1 },
+    { id: "mid",     label: "Mid",      emoji: "😐", colour: "#cfc8b8", hint: "it was fine",      rank: 0 },
+    { id: "kak",     label: "Kak",      emoji: "💩", colour: "#e2553a", hint: "don't bother",     rank: -1 }
+];
+
+/**
+ * One-press comments for sharing. Typing on a television is the thing
+ * nobody does, so a comment is picked rather than written.
+ */
+const NOTES = [
+    "Trust me on this one",
+    "Proper laugh",
+    "Edge of your seat",
+    "Bring tissues",
+    "Watch it with the family",
+    "Underrated gem",
+    "So bad it's good"
 ];
 const VERDICT_IDS = new Set(VERDICTS.map(v => v.id));
 
@@ -48,14 +64,29 @@ function canonical(v) { return LEGACY[v] || v; }
 /** [{ shareId, by, byDevice, at, kind, id, name, poster, background, year, note, verdicts: {voter: {by, verdict, at}} }] */
 let items = [];
 
+/**
+ * voterKey -> { name, icon, colour, at }: each person's CURRENT picture.
+ *
+ * Pictures are not copied onto a share or a vote. Somebody who changes
+ * their picture - painted set, drawn icon, or a photo made on their phone,
+ * which the TV stores as a link to this server's /avatars - would
+ * otherwise be shown with the old one on everything they ever shared.
+ * Every call a TV makes to the shelf refreshes its viewer's entry here,
+ * and everything is drawn from the latest.
+ */
+let faces = {};
+
 // --------------------------------------------------------------- persistence
 
 function load() {
     try {
         const raw = JSON.parse(fs.readFileSync(STORE, "utf-8"));
-        items = Array.isArray(raw) ? raw : [];
+        // the first version stored a bare array; it now holds faces too
+        items = Array.isArray(raw) ? raw : (Array.isArray(raw && raw.items) ? raw.items : []);
+        faces = (raw && !Array.isArray(raw) && raw.faces) || {};
     } catch (e) {
         items = [];
+        faces = {};
     }
     // anything stored under the old four verdicts reads as the new three
     for (const it of items) {
@@ -72,7 +103,7 @@ function save() {
         saveTimer = null;
         try {
             fs.mkdirSync(path.dirname(STORE), { recursive: true });
-            fs.writeFileSync(STORE, JSON.stringify(items));
+            fs.writeFileSync(STORE, JSON.stringify({ items, faces }));
         } catch (e) {
             console.warn("[shared] save failed:", e.message);
         }
@@ -96,17 +127,45 @@ function voterKey(deviceId, name) {
 }
 
 /**
+ * Remember what this viewer looks like right now. Only a well-formed
+ * picture reference is kept: one of the app's own (art:/av:), or an https
+ * link, which is what a phone upload becomes.
+ */
+function seen(deviceId, name, face) {
+    if (!deviceId || !name || !face) return;
+    const icon = clip(face.icon, 400);
+    const okIcon = icon === "" || /^(art|av):[a-z0-9_-]{1,40}$/i.test(icon) || /^https:\/\/[^\s"'<>]{1,380}$/i.test(icon);
+    const colour = /^-?\d{1,11}$/.test(String(face.colour)) ? Number(face.colour) : null;
+    const key = voterKey(deviceId, name);
+    const prev = faces[key];
+    const next = { name: clip(name, 40), icon: okIcon ? icon : (prev ? prev.icon : ""),
+                   colour: colour !== null ? colour : (prev ? prev.colour : null), at: Date.now() };
+    if (prev && prev.icon === next.icon && prev.colour === next.colour && prev.name === next.name) return;
+    faces[key] = next;
+    save();
+}
+
+/** the latest picture for a person, or just their name if never seen */
+function faceOf(key, name) {
+    const f = faces[key];
+    return { name: name, icon: f ? f.icon : "", colour: f ? f.colour : null };
+}
+
+/**
  * What the app gets: the stored item plus a tally it would otherwise
  * have to work out for itself on every bind.
  */
 function publicItem(it, deviceId, name) {
-    const verdicts = Object.values(it.verdicts || {});
+    const verdicts = Object.entries(it.verdicts || {}).map(([k, v]) => ({ ...v, key: k }));
     const counts = {};
     for (const v of verdicts) counts[v.verdict] = (counts[v.verdict] || 0) + 1;
     const mine = (it.verdicts || {})[voterKey(deviceId, name)];
+    const sharer = faceOf(voterKey(it.byDevice, it.by), it.by);
     return {
         shareId: it.shareId,
         by: it.by,
+        byIcon: sharer.icon,
+        byColour: sharer.colour,
         at: it.at,
         note: it.note || "",
         kind: it.kind,
@@ -119,7 +178,10 @@ function publicItem(it, deviceId, name) {
         // who said what, newest first - the sharer wants the names
         verdicts: verdicts
             .sort((a, b) => b.at - a.at)
-            .map(v => ({ by: v.by, verdict: v.verdict, at: v.at })),
+            .map(v => {
+                const f = faceOf(v.key, v.by);
+                return { by: v.by, verdict: v.verdict, at: v.at, icon: f.icon, colour: f.colour };
+            }),
         mine: mine ? mine.verdict : null,
         // only whoever put it there can take it down
         canRemove: it.byDevice === clip(deviceId, 60)
@@ -128,15 +190,18 @@ function publicItem(it, deviceId, name) {
 
 // --------------------------------------------------------------- the shelf
 
-function list(deviceId, name) {
+function list(deviceId, name, face) {
+    seen(deviceId, name, face);
     return {
         verdictSet: VERDICTS,
+        notes: NOTES,
         items: items.map(it => publicItem(it, deviceId, name))
     };
 }
 
-function add(deviceId, name, item) {
+function add(deviceId, name, item, face) {
     if (!item || !item.id || !item.kind) return { error: "item needs a kind and an id" };
+    seen(deviceId, name, face);
     const who = clip(name, 40) || "Someone";
 
     // re-sharing a title already on the shelf moves it to the top and
@@ -186,7 +251,8 @@ function remove(deviceId, shareId) {
  * Leave a verdict, or change the one already left. Passing a verdict that
  * is not in the set clears it, which is how "actually, never mind" works.
  */
-function react(deviceId, name, shareId, verdict) {
+function react(deviceId, name, shareId, verdict, face) {
+    seen(deviceId, name, face);
     const it = items.find(x => x.shareId === shareId);
     if (!it) return { error: "not on the shelf" };
     const key = voterKey(deviceId, name);
@@ -201,4 +267,4 @@ function react(deviceId, name, shareId, verdict) {
     return { ok: true, item: publicItem(it, deviceId, name) };
 }
 
-module.exports = { list, add, remove, react, VERDICTS };
+module.exports = { list, add, remove, react, VERDICTS, NOTES };

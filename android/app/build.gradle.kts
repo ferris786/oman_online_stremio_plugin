@@ -21,8 +21,8 @@ android {
         }
         minSdk = 21
         targetSdk = 34
-        versionCode = 72
-        versionName = "7.6.0"
+        versionCode = 73
+        versionName = "7.7.0"
     }
 
     buildTypes {

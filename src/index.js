@@ -1048,21 +1048,24 @@ const house = require("./household");
 const shelf = require("./shared");
 
 function who(req) {
+    const b = req.body || {};
     return {
-        deviceId: String((req.body && req.body.deviceId) || req.query.deviceId || ""),
-        name: String((req.body && req.body.name) || req.query.name || "")
+        deviceId: String(b.deviceId || req.query.deviceId || ""),
+        name: String(b.name || req.query.name || ""),
+        // the viewer's current picture, so every TV draws the latest one
+        face: { icon: String(b.icon || req.query.icon || ""), colour: b.colour !== undefined ? b.colour : req.query.colour }
     };
 }
 
 app.get("/shared", (req, res) => {
     const w = who(req);
     res.setHeader("Cache-Control", "no-store");   // it changes the moment anyone shares
-    res.json(shelf.list(w.deviceId, w.name));
+    res.json(shelf.list(w.deviceId, w.name, w.face));
 });
 
 app.post("/shared/add", (req, res) => {
     const w = who(req);
-    answer(res, shelf.add(w.deviceId, w.name, (req.body && req.body.item) || req.body || {}));
+    answer(res, shelf.add(w.deviceId, w.name, (req.body && req.body.item) || req.body || {}, w.face));
 });
 
 app.post("/shared/remove", (req, res) => {
@@ -1074,7 +1077,7 @@ app.post("/shared/react", (req, res) => {
     const w = who(req);
     answer(res, shelf.react(w.deviceId, w.name,
         String((req.body && req.body.shareId) || ""),
-        String((req.body && req.body.verdict) || "")));
+        String((req.body && req.body.verdict) || ""), w.face));
 });
 
 function hid(req) { return String(req.params.houseId || ""); }

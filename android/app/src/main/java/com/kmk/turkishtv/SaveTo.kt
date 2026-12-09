@@ -95,15 +95,17 @@ object SaveTo {
     private fun promptShare(activity: Activity, kind: String, id: String,
                             entry: MyList.Entry, onChanged: () -> Unit) {
         val me = Profiles.activeName(activity).ifBlank { "you" }
+        // A comment shows in a speech bubble from the sharer's face. It is
+        // picked, not typed: nobody types a sentence with a TV remote.
+        val notes = Shared.notes()
+        val labels = (listOf("Just share it, no comment") + notes.map { "“$it”" }).toTypedArray()
         AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Share with everyone?")
-            .setMessage("\"${entry.name}\" goes on the shared shelf, where everyone " +
-                        "on Wahab TV will see it - shared by $me. They can tell you " +
-                        "what they thought of it.")
-            .setPositiveButton("Share it") { _, _ ->
+            .setTitle("Share \"${entry.name}\" with everyone, as $me?")
+            .setItems(labels) { _, which ->
+                val note = if (which == 0) "" else notes[which - 1]
                 Thread {
                     val err = Shared.add(activity, kind, id, entry.name,
-                        entry.poster, entry.background, entry.year)
+                        entry.poster, entry.background, entry.year, note)
                     activity.runOnUiThread {
                         if (activity.isFinishing) return@runOnUiThread
                         Toast.makeText(activity,
