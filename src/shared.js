@@ -28,12 +28,21 @@ const MAX_VERDICT_NOTE = 120;
  * `id` is what the app sends; `label` is what everyone reads.
  */
 const VERDICTS = [
-    { id: "top",     label: "Top movie",   rank: 2 },
-    { id: "lekker",  label: "Lekker",      rank: 1 },
-    { id: "ok",      label: "Ag, it's OK", rank: 0 },
-    { id: "kak",     label: "Kak movie",   rank: -1 }
+    { id: "kaktops", label: "Kak Tops", emoji: "🔥", rank: 1 },
+    { id: "mid",     label: "Mid",      emoji: "😐", rank: 0 },
+    { id: "kak",     label: "Kak",      emoji: "💩", rank: -1 }
 ];
 const VERDICT_IDS = new Set(VERDICTS.map(v => v.id));
+
+/**
+ * The first set had four verdicts. A TV that fetched the shelf before the
+ * change still offers those, and a verdict the server does not recognise
+ * CLEARS the vote (that is how "take it back" works) - so without this a
+ * press on an old "Top movie" would silently erase the person's verdict.
+ * Old ids are folded into the new three instead.
+ */
+const LEGACY = { top: "kaktops", lekker: "kaktops", ok: "mid" };
+function canonical(v) { return LEGACY[v] || v; }
 
 /** [{ shareId, by, byDevice, at, kind, id, name, poster, background, year, note, verdicts: {voter: {by, verdict, at}} }] */
 let items = [];
@@ -46,6 +55,10 @@ function load() {
         items = Array.isArray(raw) ? raw : [];
     } catch (e) {
         items = [];
+    }
+    // anything stored under the old four verdicts reads as the new three
+    for (const it of items) {
+        for (const v of Object.values(it.verdicts || {})) v.verdict = canonical(v.verdict);
     }
 }
 load();
@@ -177,6 +190,7 @@ function react(deviceId, name, shareId, verdict) {
     if (!it) return { error: "not on the shelf" };
     const key = voterKey(deviceId, name);
     it.verdicts = it.verdicts || {};
+    verdict = canonical(verdict);
     if (!VERDICT_IDS.has(verdict)) {
         delete it.verdicts[key];
     } else {

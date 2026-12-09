@@ -46,8 +46,8 @@ object Shared {
     /** the wording, from the server, with a sane fallback before the first fetch */
     fun options(): List<Option> =
         optionCache.ifEmpty {
-            listOf(Option("top", "Top movie"), Option("lekker", "Lekker"),
-                   Option("ok", "Ag, it's OK"), Option("kak", "Kak movie"))
+            listOf(Option("kaktops", "Kak Tops"), Option("mid", "Mid"),
+                   Option("kak", "Kak"))
         }
 
     fun labelOf(id: String?): String =
