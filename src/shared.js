@@ -28,7 +28,8 @@ const MAX_VERDICT_NOTE = 120;
  * `id` is what the app sends; `label` is what everyone reads.
  */
 const VERDICTS = [
-    { id: "kaktops", label: "Kak Tops", emoji: "🔥", rank: 1 },
+    { id: "kaktops", label: "Kak Tops", emoji: "🔥", rank: 2 },
+    { id: "lekker",  label: "Lekker",   emoji: "👌", rank: 1 },
     { id: "mid",     label: "Mid",      emoji: "😐", rank: 0 },
     { id: "kak",     label: "Kak",      emoji: "💩", rank: -1 }
 ];
@@ -41,7 +42,7 @@ const VERDICT_IDS = new Set(VERDICTS.map(v => v.id));
  * press on an old "Top movie" would silently erase the person's verdict.
  * Old ids are folded into the new three instead.
  */
-const LEGACY = { top: "kaktops", lekker: "kaktops", ok: "mid" };
+const LEGACY = { top: "kaktops", ok: "mid" };
 function canonical(v) { return LEGACY[v] || v; }
 
 /** [{ shareId, by, byDevice, at, kind, id, name, poster, background, year, note, verdicts: {voter: {by, verdict, at}} }] */
