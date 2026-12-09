@@ -166,7 +166,13 @@ object Api {
 
     fun enSeriesCatalog(catalog: String, skip: Int = 0, genre: String? = null): List<EnMovie> {
         val path = "/en/catalog/series/" + catalog +
-            (if (genre != null) "/genre/" + encode(genre) else if (skip > 0) "/$skip" else "")
+            // genre AND skip, not either/or. This used to drop the skip whenever a
+            // genre was set, so every "next page" of a genre row re-fetched page
+            // one, the pager de-duplicated all of it as already seen, and decided
+            // the row had ended at ~46 titles. The server has paged genres since
+            // v1.13 - the app simply never asked for page two.
+            (if (genre != null) "/genre/" + encode(genre) else "") +
+            (if (skip > 0) "/$skip" else "")
         return parseMovies(get(path))
     }
 
@@ -247,7 +253,13 @@ object Api {
     fun enCatalog(catalog: String, skip: Int = 0, genre: String? = null): List<EnMovie> {
         // get() prepends BASE_URL itself - pass only the path
         val path = "/en/catalog/movie/" + catalog +
-            (if (genre != null) "/genre/" + encode(genre) else if (skip > 0) "/$skip" else "")
+            // genre AND skip, not either/or. This used to drop the skip whenever a
+            // genre was set, so every "next page" of a genre row re-fetched page
+            // one, the pager de-duplicated all of it as already seen, and decided
+            // the row had ended at ~46 titles. The server has paged genres since
+            // v1.13 - the app simply never asked for page two.
+            (if (genre != null) "/genre/" + encode(genre) else "") +
+            (if (skip > 0) "/$skip" else "")
         return parseMovies(get(path))
     }
 
