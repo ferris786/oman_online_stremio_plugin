@@ -788,6 +788,10 @@ class SeriesActivity : Activity() {
             fillContinueRow()
             fillBecauseRow()
             fillHouseRows()
+            // someone may have shared something while this TV was busy
+            // playing; without this the row only refreshed on launch or a
+            // trip back to Home through the rail
+            fillSharedRow()
             // progress may have changed while watching
             (spot as? Spot.C)?.let { c ->
                 WatchState.history(this).firstOrNull { it.videoId == c.h.videoId }?.let { show(Spot.C(it)) }
