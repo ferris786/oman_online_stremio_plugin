@@ -160,15 +160,43 @@ async function enLatestAdded() {
  * The id belongs in its own path segment, with the search as the extra:
  * `/catalog/series/top/search=edgar%20and%20ellen.json`.
  */
+/**
+ * Spellings to try after an exact miss - see tmdb.js for the reasoning.
+ * One space in the wrong place is the difference between the right title
+ * and an empty screen, and on a remote that is the normal mistake.
+ */
+function spellings(q) {
+    const words = q.split(/\s+/).filter(Boolean);
+    if (words.length < 2) return [];
+    const out = [];
+    for (let i = 0; i < words.length - 1; i++) {
+        out.push([...words.slice(0, i), words[i] + words[i + 1], ...words.slice(i + 2)].join(" "));
+    }
+    if (words.length > 2) out.push(words.join(""));
+    return [...new Set(out)].filter(v => v !== q);
+}
+
 async function enSearch(query, type = "movie") {
     const q = String(query || "").trim();
     if (!q) return { metas: [] };
     const key = `search:${type}:${q.toLowerCase()}`;
     const cached = catalogCache.get(key);
     if (cached) return cached;
-    const data = await fetchJson(
-        `${V3_BASE}/catalog/${type}/top/search=${encodeURIComponent(q)}.json`);
-    const value = { metas: (data && data.metas) || [] };
+
+    const ask = async term => {
+        const d = await fetchJson(
+            `${V3_BASE}/catalog/${type}/top/search=${encodeURIComponent(term)}.json`);
+        return (d && d.metas) || [];
+    };
+
+    let metas = await ask(q);
+    if (!metas.length) {
+        for (const alt of spellings(q)) {
+            metas = await ask(alt);
+            if (metas.length) break;
+        }
+    }
+    const value = { metas };
     catalogCache.set(key, value);
     return value;
 }

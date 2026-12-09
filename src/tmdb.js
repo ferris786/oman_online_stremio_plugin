@@ -346,16 +346,50 @@ function movieSuggestion(m) {
 }
 
 /** type-ahead movie suggestions, popularity-ranked, no IMDb id yet */
+/**
+ * Spellings to try when a search finds nothing.
+ *
+ * TMDB matches words, not sounds, so one space in the wrong place is the
+ * difference between the right film and an empty screen: "knockaround
+ * guys" finds it, "knock around guys" finds nothing at all. On a remote
+ * control, typed one letter at a time from a grid, that is not an unusual
+ * mistake - it is the normal one.
+ *
+ * So after an exact miss, try joining each adjacent pair of words, then
+ * joining everything. That covers a compound title split in the wrong
+ * place, which is the mistake people actually make, without inventing
+ * matches for a query that genuinely has no answer.
+ */
+function spellings(q) {
+    const words = q.split(/\s+/).filter(Boolean);
+    if (words.length < 2) return [];
+    const out = [];
+    for (let i = 0; i < words.length - 1; i++) {
+        out.push([...words.slice(0, i), words[i] + words[i + 1], ...words.slice(i + 2)].join(" "));
+    }
+    if (words.length > 2) out.push(words.join(""));
+    return [...new Set(out)].filter(v => v !== q);
+}
+
 function suggestMovies(query) {
     const q = query.trim().toLowerCase();
     if (q.length < 2) return Promise.resolve([]);
     return memo(suggestCache, q, SUGGEST_TTL, async () => {
-        const data = await get("/search/movie", { query: q, include_adult: false });
-        return (data.results || [])
+        const shape = d => (d.results || [])
             .filter(m => m.poster_path)
             .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
             .slice(0, 20)
             .map(movieSuggestion);
+
+        const first = shape(await get("/search/movie", { query: q, include_adult: false }));
+        if (first.length) return first;
+
+        // only now, and only a few: this costs nothing on a query that hits
+        for (const alt of spellings(q)) {
+            const hit = shape(await get("/search/movie", { query: alt, include_adult: false }));
+            if (hit.length) return hit;
+        }
+        return [];
     });
 }
 
