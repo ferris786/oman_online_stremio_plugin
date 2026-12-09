@@ -34,6 +34,36 @@ const G = {
     thriller: 53, war: 10752, western: 37
 };
 
+/**
+ * Films that are well liked but barely voted on.
+ *
+ * Every other recipe here sorts by rating with a vote floor, which keeps
+ * handing back the same canon - the films everybody has already seen.
+ * Putting a CEILING on the vote count inverts that: highly rated, but by
+ * few enough people that they never surface anywhere. That is where a
+ * long lost film actually lives.
+ */
+function lost(extra = {}, min = 150, max = 2500, rating = 7) {
+    return {
+        "vote_average.gte": rating,
+        "vote_count.gte": min,
+        "vote_count.lte": max,
+        // Without these the row fills with Scooby-Doo specials, concert
+        // films and TV one-offs: a 48-minute something with 48 votes and
+        // a 9.1 average outranks every real film ever made. A feature
+        // runtime and no documentaries/concerts keeps it to actual films.
+        "with_runtime.gte": 70,
+        without_genres: `${G.documentary},${G.music}`,
+        // A film released last month has few votes because nobody has
+        // seen it YET, which is the opposite of lost. Without this the
+        // row fills with this year's releases. Recipes that set their own
+        // date range override it, since `extra` spreads last.
+        "primary_release_date.lte": `${new Date().getFullYear() - 4}-12-31`,
+        sort_by: "vote_average.desc",
+        ...extra
+    };
+}
+
 function kw(id, votes = 80) {
     return { with_keywords: id, "vote_count.gte": votes, sort_by: "vote_average.desc" };
 }
@@ -122,7 +152,26 @@ const LISTS = [
     { id: "animation-adult", title: "Animation, Not for Children", subtitle: "Drawn, but not for the kids", params: { with_genres: `${G.animation},${G.drama}`, "vote_count.gte": 150, sort_by: "vote_average.desc" } },
     { id: "westerns", title: "The Western", subtitle: "Horses, debts and bad men", params: { with_genres: G.western, "vote_count.gte": 200, sort_by: "vote_average.desc" } },
     { id: "war", title: "The War Film", subtitle: "What it costs", params: { with_genres: G.war, "vote_count.gte": 300, sort_by: "vote_average.desc" } },
-    { id: "music-docs", title: "Turn It Up", subtitle: "Music on screen", params: { with_genres: G.music, "vote_count.gte": 100, sort_by: "vote_average.desc" } }
+    { id: "music-docs", title: "Turn It Up", subtitle: "Music on screen", params: { with_genres: G.music, "vote_count.gte": 100, sort_by: "vote_average.desc" } },
+
+    // ---- long lost: loved, but by almost nobody ----
+    //
+    // These exist to break the canon. Everything above sorts by rating
+    // with a vote floor, which keeps returning the films everyone has
+    // already seen; these cap the votes instead, so what comes back is
+    // well liked and genuinely unfamiliar.
+    { id: "lost-gems", title: "Nobody Saw This One", subtitle: "Loved by the few who found it", params: lost() },
+    { id: "lost-70s", title: "Lost in the Seventies", subtitle: "Good films the decade forgot", params: lost({ "primary_release_date.gte": "1970-01-01", "primary_release_date.lte": "1979-12-31" }, 150, 2500) },
+    { id: "lost-80s", title: "Buried in the Eighties", subtitle: "Worth digging up", params: lost({ "primary_release_date.gte": "1980-01-01", "primary_release_date.lte": "1989-12-31" }, 150, 2500) },
+    { id: "lost-90s", title: "The Nineties Missed These", subtitle: "Quietly very good", params: lost({ "primary_release_date.gte": "1990-01-01", "primary_release_date.lte": "1999-12-31" }, 150, 2500) },
+    { id: "lost-thriller", title: "Overlooked Thrillers", subtitle: "Tense, and almost unknown", params: lost({ with_genres: G.thriller }, 150, 2500) },
+    { id: "lost-drama", title: "Quietly Brilliant", subtitle: "Drama that never found its audience", params: lost({ with_genres: G.drama }, 150, 2500, 7.2) },
+    { id: "lost-comedy", title: "Funnier Than Its Reputation", subtitle: "Comedies nobody talks about", params: lost({ with_genres: G.comedy }, 150, 2500) },
+    { id: "lost-scifi", title: "Forgotten Futures", subtitle: "Science fiction that slipped through", params: lost({ with_genres: G.sciFi }, 150, 2200) },
+    { id: "lost-horror", title: "The Ones That Got Away", subtitle: "Horror worth the dark", params: lost({ with_genres: G.horror }, 150, 2200, 6.8) },
+    { id: "lost-crime", title: "Small-Time Crime", subtitle: "Crime films that never got famous", params: lost({ with_genres: G.crime }, 150, 2200) },
+    { id: "lost-foreign", title: "Worth the Subtitles", subtitle: "Highly rated, rarely seen here", params: lost({ without_original_language: "en" }, 200, 3000, 7.3) },
+    { id: "lost-old", title: "Before Anyone Here Was Born", subtitle: "Older than the lot of us, and still good", params: lost({ "primary_release_date.lte": "1969-12-31" }, 120, 2000) }
 ];
 
 const byId = new Map(LISTS.map(l => [l.id, l]));

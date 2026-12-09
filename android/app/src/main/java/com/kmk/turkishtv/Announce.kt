@@ -24,7 +24,7 @@ object Announce {
      * Bump this when there is something new to say, and update the text
      * below. An id that has already been seen never shows again.
      */
-    private const val CURRENT = "v75"
+    private const val CURRENT = "v76"
 
     fun pending(activity: Activity): Boolean =
         Profiles.devicePrefs(activity).getString(KEY, "") != CURRENT
@@ -40,16 +40,20 @@ object Announce {
         markSeen(activity)   // seen once, whatever they choose
 
         AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Where you left off")
+            .setTitle("Shared, and a lot more to watch")
             .setMessage(
-                "A series now opens on the season and episode you are " +
-                "actually up to. It was falling back to season one as soon " +
-                "as the series dropped out of the recent list, and English " +
-                "series did it every single time.\n\n" +
-                "Search no longer answers from an old copy. A title you " +
-                "looked for earlier and could not find — try it again.\n\n" +
-                "Cast, and marking earlier episodes as watched, are both " +
-                "still here from the last update.")
+                "Shared with everyone — put a film or series on the shared " +
+                "shelf from the Save menu and everyone sees it, with your " +
+                "name on it. Hold OK on anything there to say what you " +
+                "thought: Top movie, Lekker, Ag it's OK, or Kak movie. " +
+                "Whoever shared it sees who said what.\n\n" +
+                "Movies is different every time — a new handful of themed " +
+                "rows on every visit, out of seventy-odd, and they now run " +
+                "on for hundreds of films instead of stopping at twenty. " +
+                "Look for the lost ones: Nobody Saw This One, Buried in the " +
+                "Eighties, Worth the Subtitles.\n\n" +
+                "Trailers take the remote — ◀ ▶ skip ten seconds, OK " +
+                "pauses, ▼ starts it again.")
             .setPositiveButton("Have a look", null)
             .setNeutralButton("Open Settings") { _, _ ->
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))

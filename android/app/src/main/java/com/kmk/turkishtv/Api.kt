@@ -307,6 +307,46 @@ object Api {
         return out
     }
 
+    /** a curated themed list, by name only (the films come from list()) */
+    data class ListInfo(val id: String, val title: String, val subtitle: String?)
+
+    /** the whole curated catalogue; the app shuffles and picks from it */
+    fun lists(): List<ListInfo> {
+        val arr = JSONObject(get("/en/lists")).optJSONArray("lists") ?: return emptyList()
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            ListInfo(o.optString("id"), o.optString("title"), o.str("subtitle"))
+        }
+    }
+
+    /**
+     * One page of a themed list, shaped as EnMovie so it rides the same
+     * rows as everything else.
+     *
+     * A curated list carries TMDB ids, not IMDb ids, so the id is marked
+     * with a "tmdb:" prefix and resolved only when something is opened -
+     * resolving a whole row up front would be forty round trips nobody
+     * asked for.
+     */
+    fun listPage(id: String, page: Int): List<EnMovie> {
+        val j = JSONObject(get("/en/list/" + encode(id) + "?page=" + page.coerceAtLeast(1)))
+        val arr = j.optJSONArray("suggestions") ?: return emptyList()
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            EnMovie(
+                id = TMDB_PREFIX + o.optInt("tmdbId"),
+                name = o.optString("name"),
+                poster = o.str("poster"),
+                year = o.str("year"),
+                background = o.str("background"),
+                description = o.str("description"),
+                rating = o.str("rating")
+            )
+        }
+    }
+
+    const val TMDB_PREFIX = "tmdb:"
+
     fun personMovies(personId: Int): List<Suggestion> =
         parseSuggestions(get("/en/person/$personId/movies"))
 

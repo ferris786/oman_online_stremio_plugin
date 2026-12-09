@@ -398,12 +398,29 @@ function suggestMovies(query) {
  * shape as search, so the app reuses one code path: a picked title is
  * resolved to an IMDb id only when it is opened.
  */
-function discover(params, cacheKey) {
-    return memo(suggestCache, `d:${cacheKey}`, SUGGEST_TTL, async () => {
-        const data = await get("/discover/movie", { include_adult: false, ...params });
-        return (data.results || [])
-            .filter(m => m.poster_path)
-            .map(movieSuggestion);
+/**
+ * A themed row, deep enough to run along.
+ *
+ * TMDB hands back twenty results a page, and this used to ask for one -
+ * so every curated row stopped dead at twenty titles however much the
+ * theme actually had behind it, and a niche one came out thinner still.
+ * That is why a themed row felt like a stub next to the Cinemeta rows,
+ * which have always paged.
+ *
+ * @param page 1-based, as TMDB counts. The app walks it as the viewer
+ *             runs along the row, so a row ends when TMDB runs out
+ *             rather than at an arbitrary twenty.
+ */
+function discover(params, cacheKey, page = 1) {
+    const p = Math.max(1, Math.min(500, parseInt(page) || 1));   // TMDB's own ceiling
+    return memo(suggestCache, `d:${cacheKey}:${p}`, SUGGEST_TTL, async () => {
+        const data = await get("/discover/movie", { include_adult: false, page: p, ...params });
+        return {
+            suggestions: (data.results || []).filter(m => m.poster_path).map(movieSuggestion),
+            page: data.page || p,
+            pages: Math.min(data.total_pages || 1, 500),
+            total: data.total_results || 0
+        };
     });
 }
 

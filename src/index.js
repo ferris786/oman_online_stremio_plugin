@@ -493,13 +493,23 @@ app.get("/en/lists", (req, res) => {
     res.json({ lists: lists.catalogue() });
 });
 
+/**
+ * One themed list. ?page=N walks deeper into it, so the app can keep a
+ * row flowing instead of stopping at the first twenty titles. `more`
+ * tells the app whether it is worth asking again.
+ */
 app.get("/en/list/:id", async (req, res) => {
     try {
         const r = lists.recipe(req.params.id);
         if (!r) return res.status(404).json({ error: "no such list" });
-        const suggestions = await tmdb.discover(r.params, r.id);
+        const page = parseInt(req.query.page) || 1;
+        const d = await tmdb.discover(r.params, r.id, page);
         res.setHeader("Cache-Control", "public, max-age=21600");
-        res.json({ id: r.id, title: r.title, subtitle: r.subtitle, suggestions });
+        res.json({
+            id: r.id, title: r.title, subtitle: r.subtitle,
+            suggestions: d.suggestions, page: d.page, pages: d.pages,
+            more: d.page < d.pages
+        });
     } catch (e) {
         res.status(502).json({ error: e.message });
     }
@@ -588,6 +598,31 @@ function onYouTubeIframeAPIReady() {
     });
   } catch (x) { say("js", "player ctor: " + x); }
 }
+// Driven by the TV remote, through TrailerActivity.
+//
+// The embedded player takes keyboard input only when the iframe itself
+// has focus, which it never does inside a WebView on a television - so
+// LEFT and RIGHT did nothing and the only way to skip through a trailer
+// was to open it in the YouTube app. The app sends the keys here instead.
+window.wahabSeek = function (delta) {
+  try {
+    if (!player || !player.getCurrentTime) return;
+    var to = player.getCurrentTime() + delta;
+    if (to < 0) to = 0;
+    player.seekTo(to, true);
+    if (player.getPlayerState && player.getPlayerState() !== 1) player.playVideo();
+  } catch (e) {}
+};
+window.wahabToggle = function () {
+  try {
+    if (!player || !player.getPlayerState) return;
+    if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
+  } catch (e) {}
+};
+window.wahabRestart = function () {
+  try { if (player && player.seekTo) { player.seekTo(0, true); player.playVideo(); } } catch (e) {}
+};
+
 // the API script itself never arriving is its own failure, and a silent one
 setTimeout(function () { if (!window.YT || !window.YT.Player) say("noapi"); }, 9000);
 setTimeout(function () { if (!started) say("stalled"); }, 14000);
@@ -614,7 +649,7 @@ app.get("/en/collection/:id", async (req, res) => {
         if (!f) return res.status(404).json({ error: "no such collection" });
         const out = f.collection
             ? await tmdb.collectionFilms(f.collection)
-            : { title: f.title, suggestions: await tmdb.discover(f.discover, "col:" + f.id) };
+            : { title: f.title, suggestions: (await tmdb.discover(f.discover, "col:" + f.id)).suggestions };
         res.setHeader("Cache-Control", "public, max-age=86400");
         res.json({ id: f.id, title: f.title, suggestions: out.suggestions });
     } catch (e) {
@@ -1004,6 +1039,43 @@ app.get("/avatars/:file", (req, res) => {
 // Device identity is the id the app already generates for diagnostics.
 // ---------------------------------------------------------------------------
 const house = require("./household");
+
+// ---------------------------------------------------------------------------
+// The shared shelf: one communal row everybody sees, with verdicts.
+// Unlike the household inbox below it needs no pairing and no setup -
+// anyone on Wahab TV can put something on it and anyone can answer.
+// ---------------------------------------------------------------------------
+const shelf = require("./shared");
+
+function who(req) {
+    return {
+        deviceId: String((req.body && req.body.deviceId) || req.query.deviceId || ""),
+        name: String((req.body && req.body.name) || req.query.name || "")
+    };
+}
+
+app.get("/shared", (req, res) => {
+    const w = who(req);
+    res.setHeader("Cache-Control", "no-store");   // it changes the moment anyone shares
+    res.json(shelf.list(w.deviceId, w.name));
+});
+
+app.post("/shared/add", (req, res) => {
+    const w = who(req);
+    answer(res, shelf.add(w.deviceId, w.name, (req.body && req.body.item) || req.body || {}));
+});
+
+app.post("/shared/remove", (req, res) => {
+    const w = who(req);
+    answer(res, shelf.remove(w.deviceId, String((req.body && req.body.shareId) || "")));
+});
+
+app.post("/shared/react", (req, res) => {
+    const w = who(req);
+    answer(res, shelf.react(w.deviceId, w.name,
+        String((req.body && req.body.shareId) || ""),
+        String((req.body && req.body.verdict) || "")));
+});
 
 function hid(req) { return String(req.params.houseId || ""); }
 function dev(req) {

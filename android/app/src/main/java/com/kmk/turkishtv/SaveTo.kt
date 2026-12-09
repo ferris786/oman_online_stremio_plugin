@@ -25,6 +25,7 @@ import android.widget.Toast
 object SaveTo {
 
     private const val MY_LIST = "My List"
+    private const val SHARE = "📣  Share with everyone…"
 
     /**
      * @param kind  movie | series | enseries, as MyList and Collections use
@@ -36,7 +37,10 @@ object SaveTo {
              onChanged: () -> Unit = {}) {
 
         val lists = Collections.names(activity)
-        val labels = (listOf(MY_LIST) + lists + listOf("New list…")).toTypedArray()
+        // Two action rows at the end, both of which act rather than tick:
+        // a new list, and the shared shelf. Sharing is deliberate and asks
+        // first, so it is never a tick that quietly tells the whole house.
+        val labels = (listOf(MY_LIST) + lists + listOf("New list…", SHARE)).toTypedArray()
 
         val inMyList = MyList.has(activity, kind, id)
         val member = Collections.membership(activity, kind, id)
@@ -49,8 +53,14 @@ object SaveTo {
             .setTitle("Save \"${entry.name}\" to…")
             .setMultiChoiceItems(labels, checked) { dialog, which, isChecked ->
                 when {
-                    // the last row is "New list…": it acts, so undo the tick
+                    // the last row is the shared shelf: it acts, so undo the tick
                     which == labels.size - 1 -> {
+                        (dialog as? AlertDialog)?.listView?.setItemChecked(which, false)
+                        dialog.dismiss()
+                        promptShare(activity, kind, id, entry, onChanged)
+                    }
+                    // and the one before it is "New list…"
+                    which == labels.size - 2 -> {
                         (dialog as? AlertDialog)?.listView?.setItemChecked(which, false)
                         dialog.dismiss()
                         promptNewList(activity, kind, id, entry, item, onChanged)
@@ -73,6 +83,37 @@ object SaveTo {
                 onChanged()
                 Toast.makeText(activity, summary(activity, kind, id), Toast.LENGTH_SHORT).show()
             }
+            .show()
+    }
+
+    /**
+     * Put a title on the shared shelf.
+     *
+     * Asked rather than ticked: this is the one action here that other
+     * people see, so it names who it will go out as and what will happen.
+     */
+    private fun promptShare(activity: Activity, kind: String, id: String,
+                            entry: MyList.Entry, onChanged: () -> Unit) {
+        val me = Profiles.activeName(activity).ifBlank { "you" }
+        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Share with everyone?")
+            .setMessage("\"${entry.name}\" goes on the shared shelf, where everyone " +
+                        "on Wahab TV will see it - shared by $me. They can tell you " +
+                        "what they thought of it.")
+            .setPositiveButton("Share it") { _, _ ->
+                Thread {
+                    val err = Shared.add(activity, kind, id, entry.name,
+                        entry.poster, entry.background, entry.year)
+                    activity.runOnUiThread {
+                        if (activity.isFinishing) return@runOnUiThread
+                        Toast.makeText(activity,
+                            err ?: "Shared - everyone can see \"${entry.name}\" now",
+                            Toast.LENGTH_LONG).show()
+                        onChanged()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Not now", null)
             .show()
     }
 

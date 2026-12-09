@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
@@ -62,6 +63,7 @@ class TrailerActivity : Activity() {
     private lateinit var panel: LinearLayout
     private lateinit var status: TextView
     private lateinit var fallback: TextView
+    private var toast: TextView? = null
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,6 +167,70 @@ class TrailerActivity : Activity() {
         }, DEAD_PAGE_MS)
     }
 
+    /**
+     * The remote drives the trailer.
+     *
+     * YouTube's embedded player only takes keyboard input when the iframe
+     * itself has focus, which it never gets inside a WebView on a
+     * television - so LEFT and RIGHT did nothing and the only way to skip
+     * through a trailer was to hand it to the YouTube app. The keys are
+     * intercepted here and sent to the player as commands instead.
+     *
+     * dispatchKeyEvent rather than onKeyDown: the WebView would otherwise
+     * swallow the D-pad before the activity ever saw it.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || !playing) return super.dispatchKeyEvent(event)
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                js("wahabSeek(10)"); flash("⏩  +10s"); return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                js("wahabSeek(-10)"); flash("⏪  −10s"); return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                js("wahabToggle()"); flash("⏯"); return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                js("wahabRestart()"); flash("↺  from the start"); return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun js(call: String) {
+        runCatching { web?.evaluateJavascript("try{$call}catch(e){}", null) }
+    }
+
+    /** a brief caption, so a press that changed nothing on screen still reads */
+    private fun flash(text: String) {
+        val t = toast ?: TextView(this).apply {
+            setTextColor(resources.getColor(R.color.title_cream))
+            textSize = 16f
+            setShadowLayer(14f, 0f, 2f, 0xCC000000.toInt())
+            val p = Ui.dp(this@TrailerActivity, 14)
+            setPadding(p, p / 2, p, p / 2)
+            setBackgroundColor(0x99000000.toInt())
+            (web?.parent as? FrameLayout)?.addView(this, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                      bottomMargin = Ui.dp(this@TrailerActivity, 56) })
+            toast = this
+        }
+        t.text = text
+        t.alpha = 1f
+        t.visibility = View.VISIBLE
+        handler.removeCallbacks(hideFlash)
+        handler.postDelayed(hideFlash, 1200)
+    }
+
+    private val hideFlash = Runnable {
+        toast?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
+            toast?.visibility = View.GONE
+        }?.start()
+    }
+
     /** What the embedded player tells us. Called on the WebView's JS thread. */
     private inner class Bridge {
         @JavascriptInterface
@@ -183,6 +249,9 @@ class TrailerActivity : Activity() {
                 Diag.log("trailer", "playing", mapOf("yt" to ytId))
                 panel.visibility = View.GONE
                 web?.requestFocus()
+                // say once that the remote works here, because nothing on
+                // screen suggests it does
+                flash("◀ ▶  skip 10s   ·   OK  pause   ·   ▼  restart")
             }
             "ended" -> {
                 Diag.log("trailer", "ended", mapOf("yt" to ytId))

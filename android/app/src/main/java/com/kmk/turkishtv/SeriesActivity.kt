@@ -70,6 +70,7 @@ class SeriesActivity : Activity() {
     private var tonightRow: Row? = null
     private var watchingRow: Row? = null
     private var sentRow: Row? = null
+    private var sharedRow: Row? = null
     private var myListRow: Row? = null
     private var continueRow: Row? = null
     private var becauseRow: Row? = null
@@ -132,6 +133,8 @@ class SeriesActivity : Activity() {
         setupSnapping()
         showSplash()
         UpdateChecker.check(this)
+        // so the Movies page always has something to shuffle
+        Lists.refresh(this)
         shownProfile = Profiles.activeId(this)
         Diag.log("home", "opened", mapOf("profile" to Profiles.activeName(this)))
 
@@ -269,13 +272,15 @@ class SeriesActivity : Activity() {
                 // is somebody asking you to watch something
                 watchingRow = addRow("Watching now")
                 sentRow = addRow("Sent to you")
+                // the communal shelf: no pairing, everyone sees it
+                sharedRow = addRow("Shared with everyone")
                 myListRow = addRow("My List")
                 continueRow = addRow("Continue Watching")
                 becauseRow = addRow("Because you watched")
                 newRow = addRow("New this week")
                 keptHost = rowsContainer.childCount
                 fillMyListRow(); fillContinueRow(); fillBecauseRow(); fillNewRow()
-                fillHouseRows(); fillTonightRow(id)
+                fillHouseRows(); fillSharedRow(); fillTonightRow(id)
                 // a taster from each library, so Home is still a place to browse
                 seriesRow = addRow("Turkish Series")
                 seriesRow?.let {
@@ -339,12 +344,44 @@ class SeriesActivity : Activity() {
                         page = { k -> Api.enCatalog("top", k) }) { Api.enCatalog("top", 0) },
                     RowSpec("Featured",
                         page = { k -> Api.enCatalog("imdbRating", k) }) { Api.enCatalog("imdbRating", 0) }) +
+                    surpriseRows() +
                     listOf("Action", "Adventure", "Comedy", "Drama", "Sci-Fi", "Thriller",
                            "Horror", "Crime", "Mystery", "Romance", "Animation", "Family",
                            "Fantasy", "Documentary", "Biography", "History", "War", "Western",
                            "Music", "Sport")
                         .map { g -> RowSpec(g,
                             page = { k -> Api.enCatalog("top", k, g) }) { Api.enCatalog("top", 0, g) } })
+            }
+        }
+    }
+
+    /** how many curated rows appear on Movies at a time */
+    private val SURPRISE_ROWS = 8
+
+    /**
+     * A different set of curated rows every time Movies is opened.
+     *
+     * The server holds seventy-odd hand-built themed lists and, until
+     * now, only the Spin wheel ever showed any of them - so the Movies
+     * page was the same twenty genre rows for ever. Showing all seventy
+     * would be worse, not better: it is a wall nobody reads to the end
+     * of. A handful, reshuffled on every visit, means there is always
+     * something here that was not here last time.
+     *
+     * The catalogue is names only and cached by the server for an hour,
+     * so the shuffle costs one small request. Each row then pages like
+     * any other, so a theme worth staying in does not run out at twenty.
+     */
+    private fun surpriseRows(): List<RowSpec> {
+        val all = Lists.cached(this)
+        if (all.isEmpty()) return emptyList()
+        return all.shuffled().take(SURPRISE_ROWS).map { info ->
+            val title = if (info.subtitle.isNullOrBlank()) info.title
+                        else "${info.title}   ·   ${info.subtitle}"
+            RowSpec(title,
+                // the pager counts items; TMDB counts pages of twenty
+                page = { skip -> Api.listPage(info.id, skip / 20 + 1) }) {
+                Api.listPage(info.id, 1)
             }
         }
     }
@@ -1034,6 +1071,143 @@ class SeriesActivity : Activity() {
         }.start()
     }
 
+    /**
+     * The shared shelf. Unlike the household rows this needs no pairing,
+     * so it is fetched whatever the household state is.
+     */
+    private fun fillSharedRow() {
+        val row = sharedRow ?: return
+        Thread {
+            val items = runCatching { Shared.list(this) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isFinishing || sharedRow !== row) return@runOnUiThread
+                sharedItems = items
+                row.header.text =
+                    if (items.isEmpty()) "Shared with everyone"
+                    else "Shared with everyone   ·   ${items.size}   ·   hold OK to rate"
+                row.list.adapter = SharedAdapter(items)
+                row.view.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            }
+        }.start()
+    }
+
+    private var sharedItems: List<Shared.Item> = emptyList()
+
+    /**
+     * What everyone thought, in a few characters: the leading verdict and
+     * how many agreed. A poster in a row has no space for an argument.
+     */
+    private fun tallyOf(e: Shared.Item): String {
+        if (e.votes == 0) return "no verdicts yet"
+        val top = e.counts.maxByOrNull { it.value } ?: return ""
+        val label = Shared.labelOf(top.key)
+        return if (e.counts.size == 1) "$label  ·  ${top.value}"
+               else "$label  ·  ${top.value} of ${e.votes}"
+    }
+
+    /**
+     * Leave or change a verdict. Held OK rather than a press, because a
+     * press on a poster has always opened the thing and should keep doing
+     * so - the same long-press idiom the lists use.
+     */
+    private fun rateShared(e: Shared.Item) {
+        val options = Shared.options()
+        val labels = options.map { o ->
+            val n = e.counts[o.id] ?: 0
+            val mine = if (e.mine == o.id) "   ✓" else ""
+            if (n > 0) "${o.label}   ·   $n$mine" else "${o.label}$mine"
+        }.toMutableList()
+        if (e.mine != null) labels.add("Take my verdict back")
+        if (e.canRemove) labels.add("Take it off the shelf")
+
+        val said = if (e.verdicts.isEmpty()) "Nobody has said anything yet."
+                   else e.verdicts.joinToString("\n") { v ->
+                       "${v.by}: ${Shared.labelOf(v.verdict)}" }
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("${e.name}  ·  shared by ${e.by}")
+            .setMessage(said)
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which < options.size -> sendVerdict(e, options[which].id)
+                    labels[which].startsWith("Take my verdict") -> sendVerdict(e, "")
+                    else -> removeShared(e)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun sendVerdict(e: Shared.Item, verdict: String) {
+        Thread {
+            val err = Shared.react(this, e.shareId, verdict)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                else if (verdict.isNotEmpty()) {
+                    Toast.makeText(this,
+                        "You said \"${Shared.labelOf(verdict)}\" - ${e.by} will see that",
+                        Toast.LENGTH_SHORT).show()
+                }
+                fillSharedRow()
+            }
+        }.start()
+    }
+
+    private fun removeShared(e: Shared.Item) {
+        Thread {
+            val err = Shared.remove(this, e.shareId)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                fillSharedRow()
+            }
+        }.start()
+    }
+
+    private inner class SharedAdapter(private val items: List<Shared.Item>) :
+        RecyclerView.Adapter<SharedAdapter.VH>() {
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val poster: ImageView = v.findViewById(R.id.poster)
+            val chip: TextView = v.findViewById(R.id.chip)
+            val name: TextView = v.findViewById(R.id.name)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(layoutInflater.inflate(R.layout.item_poster, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val e = items[position]
+            Ui.loadImage(holder.poster, e.poster, 4f, R.drawable.placeholder_poster)
+            holder.chip.text = e.by.take(10).uppercase()
+            holder.chip.setBackgroundResource(R.drawable.chip_gold)
+            holder.chip.setTextColor(resources.getColor(R.color.accent_dark))
+            holder.chip.visibility = View.VISIBLE
+            holder.name.visibility = View.VISIBLE
+            holder.name.text = tallyOf(e)
+            val asMovie = Api.EnMovie(id = e.id, name = e.name, poster = e.poster,
+                year = e.year, background = e.background)
+            holder.itemView.setOnFocusChangeListener { v, f ->
+                val sc = if (f) 1.08f else 1f
+                v.animate().scaleX(sc).scaleY(sc).setDuration(140).start()
+                v.translationZ = if (f) 14f else 0f
+                if (f) when (e.kind) {
+                    "movie" -> show(Spot.M(asMovie))
+                    "enseries" -> show(Spot.E(asMovie))
+                    else -> show(Spot.S(seriesById[e.id]
+                        ?: Api.Series(e.id, e.name, e.poster, null, e.background)))
+                }
+            }
+            holder.itemView.setOnClickListener {
+                when (e.kind) {
+                    "movie" -> openMovie(asMovie, autoplay = false)
+                    "enseries" -> openEnSeries(asMovie)
+                    else -> seriesById[e.id]?.let { openSeries(it) }
+                }
+            }
+            holder.itemView.setOnLongClickListener { rateShared(e); true }
+        }
+    }
+
     /** "Because you watched X": recommendations from the last film finished */
     private fun fillBecauseRow() {
         val row = becauseRow ?: return
@@ -1334,6 +1508,25 @@ class SeriesActivity : Activity() {
     }
 
     private fun openMovie(m: Api.EnMovie, autoplay: Boolean) {
+        // A curated row carries TMDB ids; the movie page speaks IMDb. One
+        // round trip here beats resolving a whole row nobody may open.
+        if (m.id.startsWith(Api.TMDB_PREFIX)) {
+            val tmdbId = m.id.removePrefix(Api.TMDB_PREFIX).toIntOrNull() ?: return
+            Toast.makeText(this, m.name, Toast.LENGTH_SHORT).show()
+            Thread {
+                val imdbId = runCatching { Api.resolveSuggestion(tmdbId) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (imdbId == null) {
+                        Toast.makeText(this, "${m.name} has no match in the movie database",
+                            Toast.LENGTH_LONG).show()
+                    } else {
+                        openMovie(m.copy(id = imdbId), autoplay)
+                    }
+                }
+            }.start()
+            return
+        }
         startActivity(Intent(this, MovieDetailActivity::class.java).apply {
             putExtra("imdbId", m.id)
             putExtra("name", m.name)
